@@ -1,19 +1,24 @@
 package eu.siacs.conversations.ui
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,8 +27,11 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import eu.siacs.conversations.R
@@ -57,6 +65,38 @@ internal fun OnboardingAccountEntryStack(
     certificateEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    // Compose blur is backed by RenderEffect from Android 12. It is only used if this window is
+    // hardware accelerated too; older/unsupported software paths retain the lightweight in-place
+    // card transform below rather than trying to emulate a costly blur.
+    val supportsFocusedBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        LocalView.current.isHardwareAccelerated
+    if (supportsFocusedBlur && creating != null) {
+        FocusedAccountOverlay(
+            creating = creating,
+            registrationDomain = registrationDomain,
+            address = address,
+            onAddressChange = onAddressChange,
+            password = password,
+            onPasswordChange = onPasswordChange,
+            addressError = addressError,
+            passwordError = passwordError,
+            hostname = hostname,
+            onHostnameChange = onHostnameChange,
+            port = port,
+            onPortChange = onPortChange,
+            serverError = serverError,
+            formEnabled = formEnabled,
+            onCreate = onCreate,
+            onLogIn = onLogIn,
+            onRestore = onRestore,
+            onQr = onQr,
+            onCertificate = onCertificate,
+            certificateEnabled = certificateEnabled,
+            modifier = modifier,
+        )
+        return
+    }
+
     val selection = creating != null || simulatedRouteTitle != null
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()),
@@ -195,6 +235,83 @@ internal fun OnboardingAccountEntryStack(
                 detail = stringResource(R.string.onboarding_simulated_account_route),
                 onClick = {},
             )
+        }
+    }
+}
+
+/**
+ * Android 12+ focused-account treatment. The original choice stack stays composed at its exact
+ * geometry behind a RenderEffect blur, so no sibling is remeasured or pushed by the form. Only
+ * the selected card rises into the centre and grows around its fields. The navigation dock lives
+ * outside this composable, therefore Back, Next and the progress wave deliberately stay sharp.
+ */
+@Composable
+private fun FocusedAccountOverlay(
+    creating: Boolean,
+    registrationDomain: String,
+    address: String,
+    onAddressChange: (String) -> Unit,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    addressError: String?,
+    passwordError: String?,
+    hostname: String,
+    onHostnameChange: (String) -> Unit,
+    port: String,
+    onPortChange: (String) -> Unit,
+    serverError: String?,
+    formEnabled: Boolean,
+    onCreate: () -> Unit,
+    onLogIn: () -> Unit,
+    onRestore: () -> Unit,
+    onQr: () -> Unit,
+    onCertificate: () -> Unit,
+    certificateEnabled: Boolean,
+    modifier: Modifier,
+) {
+    Box(modifier.fillMaxSize()) {
+        // Keep the untouched options in their original positions. This uses a separate static
+        // composition rather than hiding siblings, which prevents their layout from responding
+        // to the selected card's new height.
+        OnboardingStartOptions(
+            onCreate = onCreate,
+            onLogIn = onLogIn,
+            onRestore = onRestore,
+            onQr = onQr,
+            onCertificate = onCertificate,
+            certificateEnabled = certificateEnabled,
+            modifier = Modifier.fillMaxSize().blur(18.dp),
+        )
+        // Consume taps outside the elevated card; only its fields remain interactive while the
+        // rest of the stack is frozen in the background.
+        Box(Modifier.fillMaxSize().clickable(onClick = {}))
+        AnimatedVisibility(
+            visible = true,
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = tween(260)),
+            label = "focused_account_card",
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                OnboardingAccountCard(
+                    creating = creating,
+                    registrationDomain = registrationDomain,
+                    address = address,
+                    onAddressChange = onAddressChange,
+                    password = password,
+                    onPasswordChange = onPasswordChange,
+                    addressError = addressError,
+                    passwordError = passwordError,
+                    hostname = hostname,
+                    onHostnameChange = onHostnameChange,
+                    port = port,
+                    onPortChange = onPortChange,
+                    serverError = serverError,
+                    enabled = formEnabled,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                )
+            }
         }
     }
 }

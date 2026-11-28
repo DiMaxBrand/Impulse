@@ -36,9 +36,10 @@ internal fun OnboardingAccountCard(
     onPortChange: (String) -> Unit,
     serverError: String?,
     enabled: Boolean,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth().animateContentSize(
+        modifier = modifier.fillMaxWidth().animateContentSize(
             animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
         ),
         shape = RoundedCornerShape(32.dp),
