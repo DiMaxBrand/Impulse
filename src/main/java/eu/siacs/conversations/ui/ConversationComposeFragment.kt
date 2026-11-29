@@ -868,6 +868,20 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     }
 
     override fun onStartRecording() {
+        // Material's recording transition removes the native EditText composer from the view
+        // hierarchy. If it remains the focused View while that happens, Android performs a focus
+        // search and can hand focus to the list's Material search field underneath/alongside this
+        // fragment. That expands search even though this tap correctly started recording. Clear
+        // the native focus (and its IME) *before* the recording state replaces the composer.
+        activity?.currentFocus?.let { focused ->
+            val token = focused.windowToken
+            focused.clearFocus()
+            if (token != null) {
+                requireContext()
+                    .getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                    ?.hideSoftInputFromWindow(token, 0)
+            }
+        }
         recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
