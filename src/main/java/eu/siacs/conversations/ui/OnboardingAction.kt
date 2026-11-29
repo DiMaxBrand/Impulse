@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -50,9 +50,8 @@ internal fun OnboardingAction(label: String, onClick: () -> Unit, enabled: Boole
 /**
  * A stable navigation dock for every onboarding step.
  *
- * The progress indicator is deliberately the only flexible child. Giving it the remainder of a
- * row whose text buttons are merely wrap-content allowed it to take the entire measured width on
- * some button-navigation inset paths, leaving the action buttons with a zero-width placement.
+ * The progress indicator is deliberately the only flexible child. Each action receives a fixed
+ * slot, so a button-navigation inset path cannot hand the whole dock to the weighted indicator.
  */
 @Composable
 internal fun OnboardingNavigationDock(
@@ -69,7 +68,7 @@ internal fun OnboardingNavigationDock(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.widthIn(min = 80.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.width(80.dp), contentAlignment = Alignment.CenterStart) {
             OnboardingAction(
                 previousLabel,
                 onClick = onPrevious,
@@ -79,7 +78,7 @@ internal fun OnboardingNavigationDock(
             )
         }
         OnboardingProgress(progress, Modifier.weight(1f).padding(horizontal = 8.dp), animation)
-        Box(Modifier.widthIn(min = 80.dp), contentAlignment = Alignment.CenterEnd) {
+        Box(Modifier.width(80.dp), contentAlignment = Alignment.CenterEnd) {
             OnboardingAction(
                 nextLabel,
                 onClick = onNext,
