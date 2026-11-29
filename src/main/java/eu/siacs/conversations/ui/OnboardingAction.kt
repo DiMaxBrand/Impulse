@@ -27,12 +27,19 @@ import eu.siacs.conversations.ui.glass.LiquidGlassButton
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun OnboardingAction(label: String, onClick: () -> Unit, enabled: Boolean = true, secondary: Boolean = false, modifier: Modifier = Modifier) {
+internal fun OnboardingAction(
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    secondary: Boolean = false,
+    modifier: Modifier = Modifier,
+    useGlass: Boolean = true,
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 1.05f else 1f, spring(dampingRatio = 0.8f, stiffness = 600f), label = "onboarding_press")
     val animated = modifier.graphicsLayer { scaleX = scale; scaleY = scale }
-    val glass = LocalGlassSkin.current
+    val glass = if (useGlass) LocalGlassSkin.current else null
     if (glass != null) {
         LiquidGlassButton(onClick = onClick, enabled = enabled, glass = glass.stack,
             shape = RoundedCornerShape(50), modifier = animated, tint = androidx.compose.ui.graphics.Color.Unspecified) {
@@ -75,6 +82,7 @@ internal fun OnboardingNavigationDock(
                 enabled = previousEnabled,
                 secondary = true,
                 modifier = Modifier.fillMaxWidth(),
+                useGlass = false,
             )
         }
         OnboardingProgress(progress, Modifier.weight(1f).padding(horizontal = 8.dp), animation)
@@ -84,6 +92,7 @@ internal fun OnboardingNavigationDock(
                 onClick = onNext,
                 enabled = nextEnabled,
                 modifier = Modifier.fillMaxWidth(),
+                useGlass = false,
             )
         }
     }
