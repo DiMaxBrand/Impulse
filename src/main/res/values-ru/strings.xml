@@ -281,19 +281,19 @@
     <string name="channel_bare_jid_example">канал@конференция.пример.com</string>
     <string name="save_as_bookmark">Сохранить закладку</string>
     <string name="delete_bookmark">Удалить закладку</string>
-    <string name="destroy_room">Уничтожить конференцию</string>
+    <string name="destroy_room">Удалить группу</string>
     <string name="destroy_channel">Уничтожить канал</string>
-    <string name="destroy_room_dialog">Уничтожить эту конференцию?
+    <string name="destroy_room_dialog">Удалить эту группу?
 \n
-\n<b>Предупреждение:</b>конференция будет полностью удалена с сервера.</string>
+\n<b>Предупреждение:</b>группа будет полностью удалена с сервера.</string>
     <string name="destroy_channel_dialog">Уничтожить этот публичный канал?
 \n
 \n<b>Предупреждение:</b> канал будет полностью удалён с сервера.</string>
-    <string name="could_not_destroy_room">Невозможно уничтожить конференцию</string>
+    <string name="could_not_destroy_room">Не удалось удалить группу</string>
     <string name="could_not_destroy_channel">Невозможно уничтожить канал</string>
-    <string name="action_edit_subject">Изменить тему конференции</string>
+    <string name="action_edit_subject">Изменить тему группы</string>
     <string name="topic">Тема</string>
-    <string name="joining_conference">Вход в конференцию…</string>
+    <string name="joining_conference">Вход в группу…</string>
     <string name="leave">Покинуть</string>
     <string name="contact_added_you">Собеседник добавил вас в список контактов</string>
     <string name="add_back">Добавить в ответ</string>
@@ -319,7 +319,7 @@
     <string name="skip">Пропустить</string>
     <string name="disable_notifications">Отключить уведомления</string>
     <string name="enable">Включить</string>
-    <string name="conference_requires_password">Конференция требует авторизации</string>
+    <string name="conference_requires_password">Для группы нужен пароль</string>
     <string name="enter_password">Введите пароль</string>
     <string name="request_presence_updates">Сначала запросите обновления присутствия у вашего собеседника.
 \n
@@ -342,12 +342,12 @@
     <string name="pref_quiet_hours_summary">Уведомления будут отключены во время \"тихих часов\"</string>
     <string name="pref_expert_options_other">Другие</string>
     <string name="toast_message_omemo_fingerprint">Отпечаток OMEMO скопирован в буфер обмена</string>
-    <string name="conference_banned">Вы заблокированы в этой конференции</string>
-    <string name="conference_members_only">Эта конференция — только для участников</string>
+    <string name="conference_banned">Вы заблокированы в этой группе</string>
+    <string name="conference_members_only">Эта группа — только для участников</string>
     <string name="conference_resource_constraint">Ресурсное ограничение</string>
-    <string name="conference_kicked">Вас выгнали из этой конференции</string>
-    <string name="conference_shutdown">Конференция была остановлена</string>
-    <string name="conference_unknown_error">Вы больше не состоите в этой конференции</string>
+    <string name="conference_kicked">Вас исключили из этой группы</string>
+    <string name="conference_shutdown">Группа была закрыта</string>
+    <string name="conference_unknown_error">Вы больше не состоите в этой группе</string>
     <string name="using_account">используется аккаунт %s</string>
     <string name="hosted_on">размещено на %s</string>
     <string name="checking_x">Проверка на сервере HTTP: %s</string>
@@ -403,8 +403,8 @@
     <string name="pref_show_dynamic_tags">Динамические теги</string>
     <string name="pref_show_dynamic_tags_summary">Показывать теги только для чтения под контактами</string>
     <string name="enable_notifications">Включить уведомления</string>
-    <string name="no_conference_server_found">Сервер конференции не найден</string>
-    <string name="conference_creation_failed">Невозможно создать конференцию</string>
+    <string name="no_conference_server_found">Сервер групповых чатов не найден</string>
+    <string name="conference_creation_failed">Не удалось создать группу</string>
     <string name="account_image_description">Аватар аккаунта</string>
     <string name="copy_omemo_clipboard_description">Копировать отпечаток OMEMO в буфер обмена</string>
     <string name="regenerate_omemo_key">Создать ключ OMEMO заново</string>
@@ -428,20 +428,20 @@
     <string name="perform_action_with">Взаимодействовать с</string>
     <string name="outcast">Заблокирован</string>
     <string name="member">Участник</string>
-    <string name="remove_from_room">Исключить из конференции</string>
+    <string name="remove_from_room">Исключить из группы</string>
     <string name="remove_from_channel">Исключить из канала</string>
     <string name="could_not_change_affiliation">Невозможно изменить принадлежность %s</string>
     <string name="ban_now">Заблокировать</string>
     <string name="could_not_change_role">Невозможно сменить роль %s</string>
-    <string name="conference_options">Настройки приватной конференции</string>
+    <string name="conference_options">Настройки приватной группы</string>
     <string name="channel_options">Настройки публичного канала</string>
     <string name="members_only">Приватная</string>
     <string name="non_anonymous">Сделать XMPP-адрес видимым для всех</string>
     <string name="moderated">Сделать канал модерируемым</string>
     <string name="you_are_not_participating">Вы не участвуете</string>
     <string name="read_only_channel">Канал только для чтения — писать могут только администраторы</string>
-    <string name="modified_conference_options">Настройки конференции изменены!</string>
-    <string name="could_not_modify_conference_options">Невозможно изменить настройки конференции</string>
+    <string name="modified_conference_options">Настройки группы изменены!</string>
+    <string name="could_not_modify_conference_options">Не удалось изменить настройки группы</string>
     <string name="never">Никогда</string>
     <string name="until_further_notice">Пока не включу</string>
     <string name="snooze">Повтор</string>
@@ -621,7 +621,7 @@
     <string name="registration_please_wait">Регистрация не выполнена: повторите попытку позднее</string>
     <string name="registration_password_too_weak">Регистрация не выполнена: слишком слабый пароль</string>
     <string name="choose_participants">Выбрать участников</string>
-    <string name="creating_conference">Создание конференции…</string>
+    <string name="creating_conference">Создание группы…</string>
     <string name="invite_again">Пригласить ещё раз</string>
     <string name="gp_disable">Выключен</string>
     <string name="gp_short">Короткий</string>
@@ -819,8 +819,8 @@
     <string name="nickname">Имя</string>
     <string name="group_chat_name">Название</string>
     <string name="providing_a_name_is_optional">Предоставление имени необязательно</string>
-    <string name="create_dialog_group_chat_name">Название конференции</string>
-    <string name="conference_destroyed">Эта конференция была уничтожена</string>
+    <string name="create_dialog_group_chat_name">Название группы</string>
+    <string name="conference_destroyed">Эта группа была удалена</string>
     <string name="unable_to_save_recording">Невозможно сохранить запись</string>
     <string name="foreground_service_channel_name">Процесс переднего плана</string>
     <string name="foreground_service_channel_description">Эта категория уведомлений используется для отображения постоянного уведомления о том, что %1$s запущен.</string>
@@ -1043,7 +1043,7 @@
         <item quantity="other">%d пропущенных вызовов</item>
     </plurals>
     <string name="account_status_incompatible_client">Несовместимый клиент</string>
-    <string name="group_chats">Конференции</string>
+    <string name="group_chats">Группы</string>
     <string name="multimedia_file">файл мультимедиа</string>
     <string name="continue_btn">Продолжить</string>
     <string name="pref_up_push_server_title">Сервер уведомлений</string>
@@ -1052,7 +1052,7 @@
     <string name="rtp_state_reconnecting">Переподключение</string>
     <string name="no_xmpp_adddress_found">Адрес XMPP не найден</string>
     <string name="pref_up_push_account_title">Аккаунт XMPP</string>
-    <string name="conference_technical_problems">Вы покинули эту конференцию по техническим причинам</string>
+    <string name="conference_technical_problems">Вы вышли из этой группы из-за технической ошибки</string>
     <string name="rtp_state_content_add">Добавить дополнительные треки\?</string>
     <string name="reconnecting_call">Переподключение к звонку</string>
     <string name="reconnecting_video_call">Переподключение к видеовызову</string>

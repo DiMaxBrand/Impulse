@@ -44,6 +44,7 @@ import eu.siacs.conversations.databinding.ActivityStartConversationBinding
 import eu.siacs.conversations.entities.Account
 import eu.siacs.conversations.entities.Contact
 import eu.siacs.conversations.entities.Conversation
+import eu.siacs.conversations.entities.Conversational
 import eu.siacs.conversations.entities.ListItem
 import eu.siacs.conversations.services.QuickConversationsService
 import eu.siacs.conversations.services.XmppConnectionService
@@ -1009,6 +1010,18 @@ class StartConversationActivity :
         if (invite.uri.isAction(MiniUri.Xmpp.ACTION_JOIN)) {
             val muc = xmppConnectionService.findFirstMuc(invite.uri.asJid())
             return if (muc != null && !invite.forceDialog) {
+                // An old bookmark or earlier invite can leave a local room record behind after
+                // the account is no longer an occupant. Opening that record without rejoining
+                // makes a later send fail as “not participating”. A join link must rejoin it.
+                if (
+                    muc.getMode() == Conversational.MODE_MULTI &&
+                        !muc.mucOptions.participating() &&
+                        !muc.getAccount().xmppConnection
+                            .getManager(MultiUserChatManager::class.java)
+                            .isJoinInProgress(muc)
+                ) {
+                    xmppConnectionService.joinMuc(muc)
+                }
                 switchToConversationDoNotAppend(muc, invite.uri.getBody())
                 true
             } else {
