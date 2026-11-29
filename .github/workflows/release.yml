@@ -13,12 +13,12 @@ on:
         type: boolean
         default: true
       title:
-        description: 'Release title (optional, default: "Impulse <version>"). For a stable release, use this for a short changelog headline.'
-        required: false
+        description: 'Bilingual release title. Required: RU: ... followed by EN: ... on the next line.'
+        required: true
         type: string
       description:
-        description: 'Release description (optional, prepended above the auto-generated changelog)'
-        required: false
+        description: 'Bilingual release notes. Required: Russian ## Что нового, then English ## What''s new.'
+        required: true
         type: string
 
 jobs:
@@ -94,24 +94,15 @@ jobs:
             PRERELEASE_FLAG="--prerelease"
           fi
 
-          TITLE="$INPUT_TITLE"
-          if [ -z "$TITLE" ]; then
-            TITLE="Impulse ${{ env.VERSION }}"
-          fi
-
           NOTES_FILE="$RUNNER_TEMP/release-notes.md"
-          : > "$NOTES_FILE"
-          if [ -n "$INPUT_DESCRIPTION" ]; then
-            printf '%s\n' "$INPUT_DESCRIPTION" >> "$NOTES_FILE"
-          fi
+          printf '%s\n' "$INPUT_DESCRIPTION" > "$NOTES_FILE"
 
           APK_ASSETS=("build/outputs/apk/conversationsFree/release/Impulse_arm64.apk")
 
           gh release create "${{ env.VERSION }}" \
             $PRERELEASE_FLAG \
-            --title "$TITLE" \
+            --title "$INPUT_TITLE" \
             --notes-file "$NOTES_FILE" \
-            --generate-notes \
             "${APK_ASSETS[@]}"
 
       - name: Summarize step timings
