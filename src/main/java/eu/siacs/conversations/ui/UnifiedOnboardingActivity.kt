@@ -292,12 +292,12 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                             stateMessage?.let { Text(it) }
                             Spacer(Modifier.weight(1f))
                         }
-                        Row(Modifier.fillMaxWidth()) {
-                            OnboardingAction(stringResource(R.string.skip), onClick = { phase = 2 }, enabled = !publishing, secondary = true)
-                            OnboardingProgress(0.2f, Modifier.weight(1f), progressAnimation)
-                            OnboardingAction(stringResource(if (publishing) R.string.publishing else R.string.publish),
-                                onClick = { publishAvatar() }, enabled = avatarUri != null && !publishing && !privacyLoading)
-                        }
+                        OnboardingNavigationDock(
+                            progress = 0.2f, animation = progressAnimation,
+                            previousLabel = stringResource(R.string.skip), onPrevious = { phase = 2 }, previousEnabled = !publishing,
+                            nextLabel = stringResource(if (publishing) R.string.publishing else R.string.publish),
+                            onNext = ::publishAvatar, nextEnabled = avatarUri != null && !publishing && !privacyLoading,
+                        )
                     } else if (stage == 2) {
                         AnimatedContent(
                             targetState = tourPage,
@@ -309,11 +309,14 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                             },
                             label = "onboarding_tour",
                         ) { page -> OnboardingTour(page, Modifier.fillMaxSize()) }
-                        Row(Modifier.fillMaxWidth()) {
-                            OnboardingAction(stringResource(R.string.back), onClick = { if (tourPage > 0) tourPage-- else if (tourOnly) finish() else if (avatarStepAvailable) phase = 1 }, enabled = tourPage > 0 || tourOnly || avatarStepAvailable, secondary = true)
-                            OnboardingProgress((tourPage + 3f) / (ONBOARDING_TOUR_PAGES + 5), Modifier.weight(1f), progressAnimation)
-                            OnboardingAction(stringResource(if (tourOnly && tourPage == ONBOARDING_TOUR_PAGES - 1) R.string.notification_setup_done else R.string.next), onClick = { if (tourPage < ONBOARDING_TOUR_PAGES - 1) tourPage++ else if (tourOnly) finish() else openUpdates() })
-                        }
+                        OnboardingNavigationDock(
+                            progress = (tourPage + 3f) / (ONBOARDING_TOUR_PAGES + 5), animation = progressAnimation,
+                            previousLabel = stringResource(R.string.back),
+                            onPrevious = { if (tourPage > 0) tourPage-- else if (tourOnly) finish() else if (avatarStepAvailable) phase = 1 },
+                            previousEnabled = tourPage > 0 || tourOnly || avatarStepAvailable,
+                            nextLabel = stringResource(if (tourOnly && tourPage == ONBOARDING_TOUR_PAGES - 1) R.string.notification_setup_done else R.string.next),
+                            onNext = { if (tourPage < ONBOARDING_TOUR_PAGES - 1) tourPage++ else if (tourOnly) finish() else openUpdates() },
+                        )
                     } else if (stage == 3) {
                         OnboardingUpdateChannel(BuildConfig.VERSION_NAME, selectedChannel, onChoose = { channel, gradual ->
                             val preferences = UpdatePreferences(this@UnifiedOnboardingActivity)
@@ -332,11 +335,11 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                             selectedChannel = channel
                         }, onUpdateNow = { checkForUpdate() }, modifier = Modifier.weight(1f))
                         updateMessage?.let { Text(it) }
-                        Row(Modifier.fillMaxWidth()) {
-                            OnboardingAction(stringResource(R.string.back), onClick = { phase = 2 }, secondary = true)
-                            OnboardingProgress((ONBOARDING_TOUR_PAGES + 3f) / (ONBOARDING_TOUR_PAGES + 5), Modifier.weight(1f), progressAnimation)
-                            OnboardingAction(stringResource(R.string.next), onClick = { phase = 5 })
-                        }
+                        OnboardingNavigationDock(
+                            progress = (ONBOARDING_TOUR_PAGES + 3f) / (ONBOARDING_TOUR_PAGES + 5), animation = progressAnimation,
+                            previousLabel = stringResource(R.string.back), onPrevious = { phase = 2 },
+                            nextLabel = stringResource(R.string.next), onNext = { phase = 5 },
+                        )
                     } else if (stage == 6) {
                         Text(stringResource(R.string.welcome_get_started))
                         Button(onClick = ::completeOnboarding, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.welcome_get_started)) }
@@ -378,21 +381,14 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                             modifier = Modifier.weight(1f),
                         )
                         if (creating != null || simulatedAccountRoute != null) {
-                            Row(Modifier.fillMaxWidth()) {
-                                OnboardingAction(
-                                    stringResource(R.string.back),
-                                    onClick = { creating = null; simulatedAccountRoute = null },
-                                    secondary = true,
-                                )
-                                OnboardingProgress(0.1f, Modifier.weight(1f), progressAnimation)
-                                OnboardingAction(
-                                    stringResource(R.string.next),
-                                    onClick = {
-                                        creating?.let(::submit) ?: completeSimulatedAccountRoute()
-                                    },
-                                    enabled = backendReady || simulateAccountSetup,
-                                )
-                            }
+                            OnboardingNavigationDock(
+                                progress = 0.1f, animation = progressAnimation,
+                                previousLabel = stringResource(R.string.back),
+                                onPrevious = { creating = null; simulatedAccountRoute = null },
+                                nextLabel = stringResource(R.string.next),
+                                onNext = { creating?.let(::submit) ?: completeSimulatedAccountRoute() },
+                                nextEnabled = backendReady || simulateAccountSetup,
+                            )
                         }
                     } else if (mode == null) {
                         // Account entry has five actions. Let this content scroll rather than
@@ -479,15 +475,12 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                         if (pending?.lastErrorStatus == Account.State.DOWNGRADE_ATTACK && (pending?.pinnedMechanismPriority ?: -1) >= 0) {
                             TextButton(onClick = { confirmDowngrade = true }) { Text(stringResource(R.string.accept)) }
                         }
-                        Row(Modifier.fillMaxWidth()) {
-                            OnboardingAction(stringResource(R.string.back), onClick = { creating = null }, secondary = true)
-                            OnboardingProgress(0.1f, Modifier.weight(1f), progressAnimation)
-                            OnboardingAction(
-                                stringResource(R.string.next),
-                                onClick = { submit(mode) },
-                                enabled = backendReady || simulateAccountSetup,
-                            )
-                        }
+                        OnboardingNavigationDock(
+                            progress = 0.1f, animation = progressAnimation,
+                            previousLabel = stringResource(R.string.back), onPrevious = { creating = null },
+                            nextLabel = stringResource(R.string.next), onNext = { submit(mode) },
+                            nextEnabled = backendReady || simulateAccountSetup,
+                        )
                     }
                 }
                 }

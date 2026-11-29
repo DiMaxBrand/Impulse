@@ -5,6 +5,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,5 +44,48 @@ internal fun OnboardingAction(label: String, onClick: () -> Unit, enabled: Boole
     } else {
         Button(onClick = onClick, enabled = enabled, interactionSource = interaction,
             shapes = ButtonDefaults.shapes(), modifier = animated) { Text(label) }
+    }
+}
+
+/**
+ * A stable navigation dock for every onboarding step.
+ *
+ * The progress indicator is deliberately the only flexible child. Giving it the remainder of a
+ * row whose text buttons are merely wrap-content allowed it to take the entire measured width on
+ * some button-navigation inset paths, leaving the action buttons with a zero-width placement.
+ */
+@Composable
+internal fun OnboardingNavigationDock(
+    progress: Float,
+    animation: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    previousLabel: String,
+    onPrevious: () -> Unit,
+    previousEnabled: Boolean = true,
+    nextLabel: String,
+    onNext: () -> Unit,
+    nextEnabled: Boolean = true,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.widthIn(min = 80.dp), contentAlignment = Alignment.CenterStart) {
+            OnboardingAction(
+                previousLabel,
+                onClick = onPrevious,
+                enabled = previousEnabled,
+                secondary = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        OnboardingProgress(progress, Modifier.weight(1f).padding(horizontal = 8.dp), animation)
+        Box(Modifier.widthIn(min = 80.dp), contentAlignment = Alignment.CenterEnd) {
+            OnboardingAction(
+                nextLabel,
+                onClick = onNext,
+                enabled = nextEnabled,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
