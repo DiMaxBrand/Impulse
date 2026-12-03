@@ -104,6 +104,26 @@ import kotlin.math.min
 @Composable
 fun ContactDetailsScreen(state: ContactDetailsState, actions: ContactDetailsActions) {
     val ui = state.ui
+    ProfileDetailsLayout(
+        name = ui?.name,
+        avatarKey = ui?.avatarKey,
+        loadAvatar = { actions.avatar(1024) },
+        onAvatar = actions::onAvatar,
+        onBack = actions::onBack,
+    ) { titleAlpha ->
+        if (ui != null) DetailsBody(ui, state, actions, titleAlpha)
+    }
+}
+
+@Composable
+internal fun ProfileDetailsLayout(
+    name: String?,
+    avatarKey: Any?,
+    loadAvatar: () -> Bitmap?,
+    onAvatar: () -> Unit,
+    onBack: () -> Unit,
+    body: @Composable (Float) -> Unit,
+) {
     val glass = rememberLiquidGlassEnabled()
     val density = LocalDensity.current
     val view = LocalView.current
@@ -112,9 +132,9 @@ fun ContactDetailsScreen(state: ContactDetailsState, actions: ContactDetailsActi
 
     // The picture.
     var avatarBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(ui?.avatarKey, ui?.name) {
-        if (ui == null) return@LaunchedEffect
-        avatarBitmap = withContext(Dispatchers.IO) { actions.avatar(1024) }
+    LaunchedEffect(avatarKey, name) {
+        if (name == null) return@LaunchedEffect
+        avatarBitmap = withContext(Dispatchers.IO) { loadAvatar() }
     }
     val avatarImage: ImageBitmap? = remember(avatarBitmap) { avatarBitmap?.asImageBitmap() }
     val tint = remember(avatarBitmap) { averageColor(avatarBitmap) }
@@ -203,11 +223,11 @@ fun ContactDetailsScreen(state: ContactDetailsState, actions: ContactDetailsActi
         }
 
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop).background(MaterialTheme.colorScheme.surface)) {
-            if (ui != null) {
+            if (name != null) {
                 Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
                     Spacer(Modifier.height(with(density) { bigHeight.toDp() }))
                     val mergeProgress = ((s - metrics.toCircle) / (metrics.toCamera - metrics.toCircle)).coerceIn(0f, 1f)
-                    DetailsBody(ui, state, actions, profileTitleAlphas(mergeProgress).first)
+                    body(profileTitleAlphas(mergeProgress).first)
                     Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars).height(40.dp))
                 }
                 // The toolbar's surface belongs behind the whole camera/photo merge.
@@ -224,19 +244,19 @@ fun ContactDetailsScreen(state: ContactDetailsState, actions: ContactDetailsActi
                     metrics = metrics,
                     glass = glass,
                     tilt = tilt,
-                    onClick = actions::onAvatar,
+                    onClick = onAvatar,
                 )
             }
         }
 
         // The bar over the head: a back button, and the name once the picture has gone into the camera.
         TopBar(
-            title = ui?.name.orEmpty(),
+            title = name.orEmpty(),
             scroll = s,
             metrics = metrics,
             glass = glass,
             glassStack = glassStack,
-            onBack = actions::onBack,
+            onBack = onBack,
         )
     }
 }

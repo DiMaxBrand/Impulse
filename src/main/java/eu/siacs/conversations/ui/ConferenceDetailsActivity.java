@@ -20,7 +20,6 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
-import androidx.databinding.DataBindingUtil;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableMap;
@@ -43,7 +42,6 @@ import eu.siacs.conversations.ui.adapter.UserPreviewAdapter;
 import eu.siacs.conversations.ui.interfaces.OnMediaLoaded;
 import eu.siacs.conversations.ui.text.FixedURLSpan;
 import eu.siacs.conversations.ui.util.Attachment;
-import eu.siacs.conversations.ui.util.AvatarWorkerTask;
 import eu.siacs.conversations.ui.util.GridManager;
 import eu.siacs.conversations.ui.util.MenuDoubleTabUtil;
 import eu.siacs.conversations.ui.util.MucConfiguration;
@@ -69,6 +67,7 @@ public class ConferenceDetailsActivity extends XmppActivity
     private MediaAdapter mMediaAdapter;
     private UserPreviewAdapter mUserPreviewAdapter;
     private String uuid = null;
+    private final RoomDetailsHost roomDetailsHost = new RoomDetailsHost();
 
     private final FutureCallback<Void> renameCallback =
             new FutureCallback<Void>() {
@@ -219,11 +218,23 @@ public class ConferenceDetailsActivity extends XmppActivity
         super.onCreate(savedInstanceState);
         final var showMore =
                 savedInstanceState != null && savedInstanceState.getBoolean("show_more");
-        this.binding = DataBindingUtil.setContentView(this, R.layout.activity_muc_details);
-        Activities.setStatusAndNavigationBarColors(this, binding.getRoot());
+        this.binding = ActivityMucDetailsBinding.inflate(getLayoutInflater());
+        final var controls = (android.widget.LinearLayout) binding.getRoot();
+        final var scroll = (android.widget.ScrollView) binding.mucMainLayout.getParent();
+        scroll.removeView(binding.mucMainLayout);
+        controls.removeView(scroll);
+        controls.addView(binding.mucMainLayout, new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+        controls.setFitsSystemWindows(false);
+        androidx.activity.EdgeToEdge.enable(this);
+        final var composeView = new androidx.compose.ui.platform.ComposeView(this);
+        setContentView(composeView);
         this.binding.changeConferenceButton.setOnClickListener(this.mChangeConferenceSettings);
         setSupportActionBar(binding.toolbar);
-        configureActionBar(getSupportActionBar());
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().setDisplayShowTitleEnabled(false);
+        }
         this.binding.editNickButton.setOnClickListener(
                 v ->
                         quickEdit(
@@ -277,6 +288,13 @@ public class ConferenceDetailsActivity extends XmppActivity
         this.binding.editMucNameButton.setContentDescription(
                 getString(R.string.edit_name_and_topic));
         this.binding.editMucNameButton.setOnClickListener(this::onMucEditButtonClicked);
+        this.binding.yourPhoto.setVisibility(View.GONE);
+        roomDetailsHost.setup(
+                composeView,
+                controls,
+                () -> mConversation == null ? null : xmppConnectionService.getAvatarService().get(mConversation, 1024),
+                () -> { binding.yourPhoto.performClick(); return kotlin.Unit.INSTANCE; },
+                () -> { getOnBackPressedDispatcher().onBackPressed(); return kotlin.Unit.INSTANCE; });
         this.binding.mucEditTitle.addTextChangedListener(this);
         this.binding.mucEditSubject.addTextChangedListener(this);
         this.binding.mucEditSubject.addTextChangedListener(
@@ -600,10 +618,10 @@ public class ConferenceDetailsActivity extends XmppActivity
         final MucOptions mucOptions = mConversation.getMucOptions();
         final User self = mucOptions.getSelf();
         final String account = mConversation.getAccount().getJid().asBareJid().toString();
-        setTitle(
-                mucOptions.moderated()
-                        ? R.string.channel_details
-                        : R.string.action_muc_details);
+        roomDetailsHost.update(
+                mConversation.getName().toString(),
+                getString(mucOptions.moderated() ? R.string.channel_details : R.string.action_muc_details),
+                mucOptions.getAvatar());
         this.binding.editMucNameButton.setVisibility(
                 (self.ranks(Affiliation.OWNER) || mucOptions.canChangeSubject())
                         ? View.VISIBLE
@@ -615,19 +633,17 @@ public class ConferenceDetailsActivity extends XmppActivity
         } else {
             this.binding.jid.setText(mConversation.getAddress().asBareJid().toString());
         }
-        AvatarWorkerTask.loadAvatar(
-                mConversation, binding.yourPhoto, R.dimen.avatar_on_details_screen_size);
         String roomName = mucOptions.getName();
         String subject = mucOptions.getSubject();
         final boolean hasTitle;
         if (Bookmark.printableValue(roomName)) {
             this.binding.mucTitle.setText(roomName);
-            this.binding.mucTitle.setVisibility(View.VISIBLE);
+            this.binding.mucTitle.setVisibility(View.GONE);
             hasTitle = true;
         } else if (!Bookmark.printableValue(subject)) {
             this.binding.mucTitle.setText(mConversation.getName());
             hasTitle = true;
-            this.binding.mucTitle.setVisibility(View.VISIBLE);
+            this.binding.mucTitle.setVisibility(View.GONE);
         } else {
             hasTitle = false;
             this.binding.mucTitle.setVisibility(View.GONE);
