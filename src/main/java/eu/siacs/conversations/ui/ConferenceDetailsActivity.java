@@ -601,9 +601,9 @@ public class ConferenceDetailsActivity extends XmppActivity
         final User self = mucOptions.getSelf();
         final String account = mConversation.getAccount().getJid().asBareJid().toString();
         setTitle(
-                mucOptions.isPrivateAndNonAnonymous()
-                        ? R.string.action_muc_details
-                        : R.string.channel_details);
+                mucOptions.moderated()
+                        ? R.string.channel_details
+                        : R.string.action_muc_details);
         this.binding.editMucNameButton.setVisibility(
                 (self.ranks(Affiliation.OWNER) || mucOptions.canChangeSubject())
                         ? View.VISIBLE

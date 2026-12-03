@@ -35,31 +35,37 @@ class MucConfiguration private constructor(
                 mucOptions.isPrivateAndNonAnonymous -> {
                     val names = arrayOf(
                         context.getString(R.string.allow_participants_to_edit_subject),
-                        context.getString(R.string.allow_participants_to_invite_others)
+                        context.getString(R.string.allow_participants_to_invite_others),
+                        context.getString(R.string.moderated)
                     )
                     val values = booleanArrayOf(
                         mucOptions.participantsCanChangeSubject(),
-                        mucOptions.allowInvites()
+                        mucOptions.allowInvites(),
+                        mucOptions.moderated()
                     )
                     val options = arrayOf(
                         Option("muc#roomconfig_changesubject"),
-                        Option("muc#roomconfig_allowinvites")
+                        Option("muc#roomconfig_allowinvites"),
+                        Option("muc#roomconfig_moderatedroom")
                     )
                     MucConfiguration(R.string.conference_options, names, values, options)
                 }
                 mucOptions.moderated() -> {
-                    // Channel: moderation is definitional, only expose admin-facing toggles
+                    // Keep the posting setting available after conversion, so it can be reversed.
                     val names = arrayOf(
                         context.getString(R.string.non_anonymous),
-                        context.getString(R.string.allow_participants_to_edit_subject)
+                        context.getString(R.string.allow_participants_to_edit_subject),
+                        context.getString(R.string.moderated)
                     )
                     val values = booleanArrayOf(
                         mucOptions.nonanonymous(),
-                        mucOptions.participantsCanChangeSubject()
+                        mucOptions.participantsCanChangeSubject(),
+                        mucOptions.moderated()
                     )
                     val options = arrayOf(
                         Option("muc#roomconfig_whois", "anyone", "moderators"),
-                        Option("muc#roomconfig_changesubject")
+                        Option("muc#roomconfig_changesubject"),
+                        Option("muc#roomconfig_moderatedroom")
                     )
                     MucConfiguration(R.string.channel_options, names, values, options)
                 }
@@ -83,7 +89,7 @@ class MucConfiguration private constructor(
                         Option("muc#roomconfig_moderatedroom"),
                         Option("muc#roomconfig_allowpm", "anyone", "moderators")
                     )
-                    MucConfiguration(R.string.channel_options, names, values, options)
+                    MucConfiguration(R.string.group_options, names, values, options)
                 }
             }
         }

@@ -446,6 +446,7 @@
     <string name="could_not_change_role">Could not change role of %s</string>
     <string name="conference_options">Private group chat configuration</string>
     <string name="channel_options">Public channel configuration</string>
+    <string name="group_options">Group chat configuration</string>
     <string name="members_only">Private, members only</string>
     <string name="non_anonymous">Make XMPP addresses visible to anyone</string>
     <string name="moderated">Make channel moderated</string>

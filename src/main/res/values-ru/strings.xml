@@ -435,6 +435,7 @@
     <string name="could_not_change_role">Невозможно сменить роль %s</string>
     <string name="conference_options">Настройки приватной группы</string>
     <string name="channel_options">Настройки публичного канала</string>
+    <string name="group_options">Настройки группы</string>
     <string name="members_only">Приватная</string>
     <string name="non_anonymous">Сделать XMPP-адрес видимым для всех</string>
     <string name="moderated">Сделать канал модерируемым</string>
