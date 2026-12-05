@@ -398,15 +398,15 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         conversation?.let { maybeOfferAddressBook(it) }
     }
 
+    override fun onPause() {
+        pauseActiveRecording()
+        stopRecordingPreview()
+        super.onPause()
+    }
+
     override fun onStop() {
         super.onStop()
         state.sendLaunches.clear(keepGeometry = true)
-        if (state.recordingState.value is RecordingUiState.Active) {
-            clearActivityStatus()
-            stopRecordingSession(save = false)
-            clearRecordingDraft()
-            state.recordingState.value = RecordingUiState.Idle
-        }
         // pauseForBackground() fires a PAUSED transition; keep the handler registered until
         // after it runs so backgrounding mid-listen still sends a best-effort "paused" stanza.
         AudioPlaybackController.pauseForBackground()
@@ -529,6 +529,13 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
 
     fun reInit(conversation: Conversation, extras: Bundle) {
         if (this.conversation !== conversation) {
+            // A draft in this recorder belongs to the previous chat.
+            if (state.recordingState.value is RecordingUiState.Active) {
+                clearActivityStatus()
+                stopRecordingSession(save = false)
+                clearRecordingDraft()
+                state.recordingState.value = RecordingUiState.Idle
+            }
             state.sendLaunches.clear()
             // Persist whatever was sitting unsent in the composer against the conversation we're
             // leaving (this.conversation, still the old one at this point) before switching away
@@ -889,18 +896,25 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         if (state.recordingDiscarding.value) return
         val recording = state.recordingState.value as? RecordingUiState.Active ?: return
         if (!recording.paused) {
-            // Finalize a segment so preview works with both Ogg and MP4 (a paused MP4
-            // recorder has not written its index yet). Resume starts another encoded segment.
-            pauseStartMs = android.os.SystemClock.elapsedRealtime()
-            if (stopRecordingSession(save = true)) recordingFile?.let { recordingSegments += it }
-            recordingFile = null
-            val elapsed = VoiceRecordingPolicy.activeDuration(recordingStartMs,
-                android.os.SystemClock.elapsedRealtime(), totalPausedMs, pauseStartMs)
-            state.recordingState.value = RecordingUiState.Active(elapsed, paused = true)
+            pauseActiveRecording()
         } else {
             stopRecordingPreview()
             startNativeRecording(resuming = true)
         }
+    }
+
+    private fun pauseActiveRecording() {
+        val recording = state.recordingState.value as? RecordingUiState.Active ?: return
+        if (recording.paused || state.recordingDiscarding.value) return
+        // Finalize the segment so both Ogg and MP4 can be previewed and resumed.
+        pauseStartMs = android.os.SystemClock.elapsedRealtime()
+        if (stopRecordingSession(save = true)) recordingFile?.let { recordingSegments += it }
+        recordingFile = null
+        clearActivityStatus()
+        val elapsed = VoiceRecordingPolicy.activeDuration(
+            recordingStartMs, pauseStartMs, totalPausedMs, pauseStartMs,
+        )
+        state.recordingState.value = RecordingUiState.Active(elapsed, paused = true)
     }
 
     override fun onSetReplyStatus(code: String, clearOnSend: Boolean) {
