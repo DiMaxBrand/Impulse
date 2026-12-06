@@ -71,6 +71,40 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     private var timerJob: kotlinx.coroutines.Job? = null
     private val recordingEnvelope = RecordingWaveform()
     private val recordingSegments = mutableListOf<java.io.File>()
+    private var sendingVoiceDraft = false
+    private fun voiceDraftPreferences() = requireContext().getSharedPreferences("voice_drafts", Context.MODE_PRIVATE)
+
+    private fun saveVoiceDraft(elapsed: Long) {
+        val id = conversation?.getUuid() ?: return
+        val json = org.json.JSONObject()
+            .put("elapsed", elapsed)
+            .put("segments", org.json.JSONArray(recordingSegments.map { it.absolutePath }))
+            .put("bars", org.json.JSONArray(state.recordingBars.value))
+        voiceDraftPreferences().edit().putString(id, json.toString()).commit()
+    }
+
+    private fun restoreVoiceDraft(c: Conversation) {
+        if (context == null || state.recordingState.value is RecordingUiState.Active) return
+        val stored = voiceDraftPreferences().getString(c.getUuid(), null) ?: return
+        try {
+            val json = org.json.JSONObject(stored)
+            val paths = json.getJSONArray("segments")
+            val files = (0 until paths.length()).map { java.io.File(paths.getString(it)) }
+            if (files.isEmpty() || files.any { !it.isFile || it.length() == 0L }) return
+            recordingSegments.clear()
+            recordingSegments.addAll(files)
+            val elapsed = json.getLong("elapsed")
+            pauseStartMs = android.os.SystemClock.elapsedRealtime()
+            recordingStartMs = pauseStartMs - elapsed
+            totalPausedMs = 0L
+            val bars = json.optJSONArray("bars")
+            state.recordingBars.value = if (bars == null) emptyList() else
+                (0 until bars.length()).map { bars.optDouble(it, 0.0).toFloat() }
+            state.recordingState.value = RecordingUiState.Active(elapsed, paused = true)
+        } catch (_: org.json.JSONException) {
+            return
+        }
+    }
     private var recordingPreview: android.media.MediaPlayer? = null
     private var previewJob: kotlinx.coroutines.Job? = null
     private val pendingTakePhotoUri = eu.siacs.conversations.ui.util.PendingItem<Uri>()
@@ -395,12 +429,18 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         AudioPlaybackController.onTransition = ::handleListenTransition
         // The first time a chat opens its fragment is created in the same step as reInit, so it is not attached
         // yet there: the offer to add the person to the address book is made here.
-        conversation?.let { maybeOfferAddressBook(it) }
+        conversation?.let {
+            restoreVoiceDraft(it)
+            maybeOfferAddressBook(it)
+        }
     }
 
     override fun onPause() {
         pauseActiveRecording()
         stopRecordingPreview()
+        storeNextMessage()
+        val current = conversation
+        if (current != null) getXmppConnectionService()?.databaseBackend?.updateConversation(current)
         super.onPause()
     }
 
@@ -528,12 +568,14 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     }
 
     fun reInit(conversation: Conversation, extras: Bundle) {
-        if (this.conversation !== conversation) {
+        val switchedConversation = this.conversation !== conversation
+        if (switchedConversation) {
             // A draft in this recorder belongs to the previous chat.
             if (state.recordingState.value is RecordingUiState.Active) {
                 clearActivityStatus()
-                stopRecordingSession(save = false)
-                clearRecordingDraft()
+                pauseActiveRecording()
+                stopRecordingPreview()
+                recordingSegments.clear()
                 state.recordingState.value = RecordingUiState.Idle
             }
             state.sendLaunches.clear()
@@ -561,6 +603,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
             state.setInput(if (participating) conversation.getNextMessage() else "")
         }
         this.conversation = conversation
+        if (switchedConversation) restoreVoiceDraft(conversation)
         this.pendingConversationUuid = null
         conversation.messagesLoaded.set(true)
         // The fragment may not be attached yet on the first open (see onResume): then this does nothing.
@@ -893,7 +936,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     }
 
     override fun onPauseRecording() {
-        if (state.recordingDiscarding.value) return
+        if (state.recordingDiscarding.value || sendingVoiceDraft) return
         val recording = state.recordingState.value as? RecordingUiState.Active ?: return
         if (!recording.paused) {
             pauseActiveRecording()
@@ -915,6 +958,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
             recordingStartMs, pauseStartMs, totalPausedMs, pauseStartMs,
         )
         state.recordingState.value = RecordingUiState.Active(elapsed, paused = true)
+        if (recordingSegments.isNotEmpty()) saveVoiceDraft(elapsed)
     }
 
     override fun onSetReplyStatus(code: String, clearOnSend: Boolean) {
@@ -940,7 +984,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     }
 
     override fun onCancelRecording() {
-        if (state.recordingDiscarding.value) return
+        if (state.recordingDiscarding.value || sendingVoiceDraft) return
         conversation?.let {
             eu.siacs.conversations.xmpp.manager.ActivityStatusManager.send(
                 it, eu.siacs.conversations.xmpp.manager.ActivityStatusManager.Type.CLEAR,
@@ -957,7 +1001,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     }
 
     override fun onSendRecording() {
-        if (state.recordingDiscarding.value) return
+        if (state.recordingDiscarding.value || sendingVoiceDraft) return
         if (state.recordingState.value !is RecordingUiState.Active) return
         val duration = VoiceRecordingPolicy.activeDuration(recordingStartMs,
             android.os.SystemClock.elapsedRealtime(), totalPausedMs, pauseStartMs)
@@ -966,23 +1010,23 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         val launchOrigin = state.sendLaunches.voiceOrigin
         val launchTimer = java.lang.String.format(java.util.Locale.ROOT, "%02d:%02d", duration / 60_000, duration / 1000 % 60)
         stopRecordingPreview()
-        val paused = (state.recordingState.value as RecordingUiState.Active).paused
-        if (!paused && stopRecordingSession(save = true)) recordingFile?.let { recordingSegments += it }
-        recordingFile = null
-        state.recordingState.value = RecordingUiState.Idle
+        pauseActiveRecording()
         conversation?.let {
             eu.siacs.conversations.xmpp.manager.ActivityStatusManager.send(
                 it, eu.siacs.conversations.xmpp.manager.ActivityStatusManager.Type.UPLOADING_AUDIO, 0,
             )
         }
         val ctx = context ?: return
-        val targetConversation = conversation
+        val targetConversation = conversation ?: return
+        val preferences = voiceDraftPreferences()
+        val draftId = targetConversation.getUuid()
+        val savedDraft = preferences.getString(draftId, null)
         val segments = recordingSegments.toList()
-        recordingSegments.clear()
         if (segments.isEmpty()) return
         val opus = eu.siacs.conversations.Config.USE_OPUS_VOICE_MESSAGES && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
         val output = eu.siacs.conversations.persistance.FileBackend.Cache(ctx).recording(
             if (opus) MediaRecorder.OutputFormat.OGG else MediaRecorder.OutputFormat.MPEG_4)
+        sendingVoiceDraft = true
         lifecycleScope.launch {
             var retained: java.io.File? = null
             try {
@@ -992,7 +1036,21 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
                 if (conversation !== targetConversation || !isAdded) return@launch
                 val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
                 val attachment = Attachment.of(ctx, uri, Attachment.Type.RECORDING).firstOrNull()
-                if (attachment != null) { commitAttachments(listOf(attachment), voiceOrigin = launchOrigin, voiceTimer = launchTimer); retained = file }
+                if (attachment == null) throw java.io.IOException()
+                commitAttachments(listOf(attachment), voiceOrigin = launchOrigin, voiceTimer = launchTimer,
+                    onVoicePrepared = { success ->
+                        sendingVoiceDraft = false
+                        if (success && preferences.getString(draftId, null) == savedDraft) {
+                            preferences.edit().remove(draftId).commit()
+                            segments.forEach { it.delete() }
+                            if (conversation === targetConversation) {
+                                recordingSegments.clear()
+                                state.recordingState.value = RecordingUiState.Idle
+                            }
+                        }
+                        file.delete()
+                    })
+                retained = file
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (_: Exception) {
                 targetConversation?.let {
@@ -1002,7 +1060,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
                 }
                 Toast.makeText(ctx, R.string.unable_to_save_recording, Toast.LENGTH_SHORT).show()
             } finally {
-                segments.filter { it != retained }.forEach { it.delete() }
+                if (retained == null) sendingVoiceDraft = false
                 if (output != retained) output.delete()
             }
         }
@@ -1099,12 +1157,15 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     }
 
     private fun newRecordingFile(ctx: android.content.Context, format: Int): java.io.File {
-        val suggested = eu.siacs.conversations.persistance.FileBackend.Cache(ctx).recording(format)
-        return java.io.File.createTempFile("VOICE_", ".${suggested.extension}", suggested.parentFile)
+        val directory = java.io.File(ctx.filesDir, "voice_drafts")
+        directory.mkdirs()
+        val extension = if (format == MediaRecorder.OutputFormat.OGG) ".oga" else ".m4a"
+        return java.io.File.createTempFile("VOICE_", extension, directory)
     }
 
     private fun clearRecordingDraft() {
         stopRecordingPreview()
+        conversation?.let { voiceDraftPreferences().edit().remove(it.getUuid()).commit() }
         recordingSegments.forEach { it.delete() }
         recordingSegments.clear()
     }
@@ -1224,10 +1285,11 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     }
 
     private fun commitAttachments(attachments: List<Attachment>, caption: String = "",
-        voiceOrigin: androidx.compose.ui.geometry.Rect? = null, voiceTimer: String = "") {
-        val c = conversation ?: return
-        val service = getXmppConnectionService() ?: return
-        val context = context ?: return
+        voiceOrigin: androidx.compose.ui.geometry.Rect? = null, voiceTimer: String = "",
+        onVoicePrepared: ((Boolean) -> Unit)? = null) {
+        val c = conversation ?: run { onVoicePrepared?.invoke(false); return }
+        val service = getXmppConnectionService() ?: run { onVoicePrepared?.invoke(false); return }
+        val context = context ?: run { onVoicePrepared?.invoke(false); return }
         val reply = state.replyingTo.value
         val replyId = if (reply != null) {
             if (reply.status == Message.STATUS_RECEIVED) {
@@ -1276,6 +1338,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
                 future,
                 object : FutureCallback<Void?> {
                     override fun onSuccess(result: Void?) {
+                        onVoicePrepared?.invoke(true)
                         runOnUiThread {
                             c.getAccount().xmppConnection
                                 .getManager(eu.siacs.conversations.xmpp.manager.ReplyStatusManager::class.java)
@@ -1285,6 +1348,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
                     }
 
                     override fun onFailure(t: Throwable) {
+                        onVoicePrepared?.invoke(false)
                         runOnUiThread {
                             val ctx = getContext() ?: return@runOnUiThread
                             Toast.makeText(ctx, t.message, Toast.LENGTH_LONG).show()
@@ -1328,6 +1392,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     override fun onInputChanged(text: String) {
         val c = conversation ?: return
         if (getXmppConnectionService() == null) return
+        if (state.correcting.value == null) storeNextMessage()
         typingPauseJob?.cancel()
         if (text.isEmpty() && lastComposedText.isNotEmpty()) {
             eu.siacs.conversations.xmpp.manager.ChatStateManager.send(
