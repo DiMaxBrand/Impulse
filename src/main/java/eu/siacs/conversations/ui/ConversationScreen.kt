@@ -4392,7 +4392,10 @@ private fun MediaGroupRow(
                             onOverflowSelect = { onOpenSelector(messages) },
                         )
                     }
-                    Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp),
+                    ) {
                         // Downloading (incoming) media doesn't drive message.status the same way
                         // uploading does — file.transferable carries that instead, status itself
                         // stays STATUS_RECEIVED throughout — so this count is upload-specific,
