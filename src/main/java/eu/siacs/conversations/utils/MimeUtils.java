@@ -617,7 +617,7 @@ public final class MimeUtils {
         }
     }
 
-    private static String getDisplayName(final Context context, final Uri uri) {
+    public static String getDisplayName(final Context context, final Uri uri) {
         try (final Cursor cursor =
                 context.getContentResolver().query(uri, null, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {

@@ -693,6 +693,9 @@ public class FileBackend {
             // — genuinely unknown, not worth guessing further. String.format("%s.%s", uuid, null)
             // would silently name the file "<uuid>.null", which is worse than no extension at all
             // (confuses MIME lookups on the resulting file later, e.g. re-opening/sharing it).
+            final String originalName = safeAttachmentName(file.isPresent()
+                    ? file.get().getName()
+                    : MimeUtils.getDisplayName(mXmppConnectionService, uri));
             final String filename =
                     extension == null
                             ? message.getUuid()
@@ -703,7 +706,14 @@ public class FileBackend {
             // doesn't create a second, redundant public copy of something that's already public;
             // only genuinely new content (no resolvable local file at all) is still eligible for
             // the shared-storage "auto-save" location.
-            setupRelativeFilePath(message, filename, file.isPresent());
+            if (originalName != null) {
+                // The upload reads this managed snapshot. Its directory keeps identical names
+                // from different messages separate without changing the advertised filename.
+                message.setRelativeFilePath(new Message.StorageLocation(
+                        new File(getInternalStorageLocation(message.getUuid()), originalName), false));
+            } else {
+                setupRelativeFilePath(message, filename, file.isPresent());
+            }
         }
         copyFileToPrivateStorage(mXmppConnectionService.getFileBackend().getFile(message), uri);
     }
@@ -941,6 +951,37 @@ public class FileBackend {
         final var filesDir = mXmppConnectionService.getFilesDir();
         final var attachments = new File(filesDir, "attachments");
         return new File(attachments, filename);
+    }
+
+    public static String safeAttachmentName(final String name) {
+        if (name == null || name.isBlank() || name.equals(".") || name.equals("..")
+                || name.startsWith(".") || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
+                || name.codePoints().anyMatch(Character::isISOControl)
+                || name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 230) {
+            return null;
+        }
+        return name;
+    }
+
+    public void reserveNamedDownload(final Message message, final String name) throws IOException {
+        final var location = getStorageLocation(name,
+                MimeUtils.guessMimeTypeFromExtension(MimeUtils.extractRelevantExtension(name)));
+        final var parent = location.sharedStorage() ? location.file().getParentFile()
+                : getInternalStorageLocation(message.getUuid());
+        if (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
+            throw new IOException("Could not create attachment directory");
+        }
+        final int dot = name.lastIndexOf('.');
+        final String stem = dot > 0 ? name.substring(0, dot) : name;
+        final String extension = dot > 0 ? name.substring(dot) : "";
+        for (int number = 0; ; number++) {
+            final var candidate = new File(parent,
+                    number == 0 ? name : stem + " (" + number + ")" + extension);
+            if (candidate.createNewFile()) {
+                message.setRelativeFilePath(new Message.StorageLocation(candidate, location.sharedStorage()));
+                return;
+            }
+        }
     }
 
     public List<Message.StorageLocation> inferStorageLocation(

@@ -62,6 +62,7 @@ public class HttpDownloadConnection implements Transferable {
     private boolean acceptedAutomatically = false;
     private volatile int mProgress = 0;
     private Call mostRecentCall;
+    private boolean namedDownloadReserved;
 
     HttpDownloadConnection(Message message, HttpConnectionManager manager) {
         this.message = message;
@@ -427,6 +428,7 @@ public class HttpDownloadConnection implements Transferable {
         public void run() {
             try {
                 changeStatus(STATUS_DOWNLOADING);
+                reserveOriginalFilename();
                 download();
                 decryptIfNeeded();
                 if (message.getEncryption() == Message.ENCRYPTION_DECRYPTED) {
@@ -453,6 +455,23 @@ public class HttpDownloadConnection implements Transferable {
                 }
                 cancel();
             }
+        }
+
+        private void reserveOriginalFilename() throws IOException {
+            if (namedDownloadReserved || message.getEncryption() == Message.ENCRYPTION_PGP
+                    || message.getEncryption() == Message.ENCRYPTION_DECRYPTED) {
+                return;
+            }
+            final var segments = mUrl.pathSegments();
+            final var name = eu.siacs.conversations.persistance.FileBackend.safeAttachmentName(
+                    segments.get(segments.size() - 1));
+            if (name == null || name.matches(
+                    "(?:[A-Za-z0-9_-]{22}|[0-9a-fA-F-]{36})(?:\\..*)?")) {
+                return;
+            }
+            mXmppConnectionService.getFileBackend().reserveNamedDownload(message, name);
+            namedDownloadReserved = true;
+            setupFile();
         }
 
         private void download() throws Exception {
