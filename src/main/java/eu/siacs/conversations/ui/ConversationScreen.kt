@@ -5654,7 +5654,7 @@ private fun MessageContent(
             message.encryption != Message.ENCRYPTION_DECRYPTION_FAILED -> {
             FileActionRow(
                 iconRes = R.drawable.ic_attach_file_24dp,
-                label = stringResource(R.string.open_x_file, UIHelper.getFileDescriptionString(context, message)),
+                label = UIHelper.getAttachmentOpenLabel(context, message),
                 onClick = { listener.onOpenMessage(message) },
             )
         }

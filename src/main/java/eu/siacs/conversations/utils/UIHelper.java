@@ -490,6 +490,12 @@ public class UIHelper {
         } else if (MimeUtils.WORD_DOCUMENT_MIMES.contains(mime)) {
             return new FileDescription(
                     context.getString(R.string.word_document), FileNounGender.MASCULINE);
+        } else if (mime.equals("application/vnd.ms-powerpoint")
+                || mime.startsWith("application/vnd.openxmlformats-officedocument.presentationml.")
+                || mime.startsWith("application/vnd.ms-powerpoint.")
+                || mime.equals("application/vnd.oasis.opendocument.presentation")) {
+            return new FileDescription(
+                    context.getString(R.string.presentation_file), FileNounGender.MASCULINE);
         } else if (mime.equals("application/vnd.android.package-archive")) {
             return new FileDescription(context.getString(R.string.apk), FileNounGender.NEUTER);
         } else if (mime.equals(ExportBackupWorker.MIME_TYPE)) {
@@ -512,12 +518,22 @@ public class UIHelper {
             return new FileDescription(
                     context.getString(R.string.mobile_ticket), FileNounGender.MASCULINE);
         } else {
-            return new FileDescription(mime, FileNounGender.MASCULINE);
+            return new FileDescription(context.getString(R.string.file), FileNounGender.MASCULINE);
         }
     }
 
     public static String getFileDescriptionString(final Context context, final Message message) {
         return describeFile(context, message).label();
+    }
+
+    public static String getAttachmentOpenLabel(final Context context, final Message message) {
+        final var location = message.getRelativeFilePath();
+        final String name = location == null ? null
+                : eu.siacs.conversations.persistance.FileBackend.safeAttachmentName(location.file().getName());
+        final String label = name != null && !name.matches(
+                "(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[A-Za-z0-9_-]{22})(?:\\..*)?")
+                ? name : getFileDescriptionString(context, message);
+        return context.getString(R.string.open_x_file, label);
     }
 
     private static int offeringXFileStringRes(final FileNounGender gender) {
