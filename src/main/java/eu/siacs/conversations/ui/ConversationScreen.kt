@@ -3537,7 +3537,7 @@ private fun ActivityBubble(activity: ActivityStatusManager.Status, modifier: Mod
                 // Keep the status in one stable slot. Changing recording/picking/uploading does
                 // not insert a second row: the contents crossfade and slide inside this bubble.
                 AnimatedContent(
-                    targetState = activity.type to (activity.progress ?: -1),
+                    targetState = activity.type,
                     transitionSpec = {
                         // Content leaving always travels right and fades out; replacement content
                         // enters from the right and fades in. AnimateContentSize below resizes the
@@ -3548,7 +3548,7 @@ private fun ActivityBubble(activity: ActivityStatusManager.Status, modifier: Mod
                     },
                     label = "activityStatusContent",
                 ) { target ->
-                    val (type, rawProgress) = target
+                    val type = target
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         // Use the exact rounded vector used by the rest of Impulse. Keeping it in
                         // a fixed 24dp box avoids the old canvas transform's device-dependent
@@ -3572,7 +3572,7 @@ private fun ActivityBubble(activity: ActivityStatusManager.Status, modifier: Mod
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(10.dp))
-                            val targetProgress = rawProgress.coerceAtLeast(0).coerceIn(0, 100) / 100f
+                            val targetProgress = (activity.progress ?: 0).coerceIn(0, 100) / 100f
                             // Network reports arrive in deliberately coarse steps. Ease between
                             // the real values so the wave never snaps, while keeping the endpoint
                             // honest.

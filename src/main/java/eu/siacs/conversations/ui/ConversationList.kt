@@ -761,7 +761,7 @@ internal fun ChatNavigationOverlay(
                 .getOngoingRtpConnection(conversation.getContact()).isPresent
         }.getOrDefault(false)
     }
-    val isTyping = remember(conversation) {
+    val isTyping = run {
         if (isGroup) false else runCatching {
             conversation.getAccount().xmppConnection?.getManager(ChatStateManager::class.java)
                 ?.getIncoming(conversation.getAddress()) == Composing::class.java

@@ -30,6 +30,7 @@ class ChatStateManager(private val service: XmppConnectionService, connection: X
     private val incoming = HashMap<Jid, Class<out ChatStateNotification>>()
     private val outgoing = HashMap<Jid, Class<out ChatStateNotification>>()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val incomingVersions = HashMap<Jid, Long>()
 
     fun process(message: Message) {
         // Rich activity is intentionally carried beside XEP-0085 chat states. Handle it first so
@@ -61,7 +62,26 @@ class ChatStateManager(private val service: XmppConnectionService, connection: X
                 }
             } else {
                 Log.d(Config.LOGTAG, "put incoming ${from.asBareJid()}=$chatState")
-                val previous = this.incoming.put(from.asBareJid(), chatState)
+                val address = from.asBareJid()
+                val version: Long
+                val previous: Class<out ChatStateNotification>?
+                synchronized(incoming) {
+                    previous = incoming.put(address, chatState)
+                    version = (incomingVersions[address] ?: 0L) + 1L
+                    incomingVersions[address] = version
+                }
+                if (chatState == Composing::class.java) {
+                    mainHandler.postDelayed({
+                        val expired = synchronized(incoming) {
+                            if (incomingVersions[address] == version && incoming[address] == Composing::class.java) {
+                                incoming.remove(address)
+                                incomingVersions.remove(address)
+                                true
+                            } else false
+                        }
+                        if (expired) service.updateConversationUi()
+                    }, INCOMING_COMPOSING_TIMEOUT_MS)
+                }
                 if (previous != chatState) {
                     this.service.updateConversationUi()
                 }
@@ -72,6 +92,7 @@ class ChatStateManager(private val service: XmppConnectionService, connection: X
     fun resetChatStates() {
         synchronized(this.incoming) {
             this.incoming.clear()
+            this.incomingVersions.clear()
         }
     }
 
@@ -157,6 +178,7 @@ class ChatStateManager(private val service: XmppConnectionService, connection: X
 
     companion object {
         private const val COMPOSING_HEARTBEAT_MS = 8_000L
+        private const val INCOMING_COMPOSING_TIMEOUT_MS = 12_000L
         private val CHAT_STATE_NOTIFICATIONS: ClassToInstanceMap<ChatStateNotification> =
             ImmutableClassToInstanceMap.Builder<ChatStateNotification>()
                 .put(Active::class.java, Active())
