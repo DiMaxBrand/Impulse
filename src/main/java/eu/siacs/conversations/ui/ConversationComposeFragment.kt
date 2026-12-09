@@ -413,6 +413,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
 
     override fun onResume() {
         super.onResume()
+        dismissOpenedChatNotification()
         // Read-marking is now progressive (see onMarkReadUpTo / the viewport-tracking effect in
         // MessageList) — it fires as soon as the first layout pass populates visibleItemsInfo,
         // which happens right after this anyway, so there's no blanket "mark everything read"
@@ -603,6 +604,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
             state.setInput(if (participating) conversation.getNextMessage() else "")
         }
         this.conversation = conversation
+        dismissOpenedChatNotification()
         if (switchedConversation) restoreVoiceDraft(conversation)
         this.pendingConversationUuid = null
         conversation.messagesLoaded.set(true)
@@ -709,6 +711,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
 
     override fun onBackendConnected() {
         val service = getXmppConnectionService() ?: return
+        dismissOpenedChatNotification()
         val uuid = pendingConversationUuid
         if (conversation == null && uuid != null) {
             val restored = service.findConversationByUuidReliable(uuid)
@@ -792,6 +795,12 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         val lastUuid = state.messages.value.lastOrNull()?.getUuid()
         activity.onConversationRead(c, lastUuid ?: "")
         state.unreadCount.intValue = 0
+    }
+
+    private fun dismissOpenedChatNotification() {
+        if (!isResumed) return
+        val opened = conversation ?: return
+        getXmppConnectionService()?.notificationService?.dismissOpenedChatNotification(opened)
     }
 
     override fun onMarkReadUpTo(uuid: String) {

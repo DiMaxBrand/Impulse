@@ -991,11 +991,21 @@ public class NotificationService {
     }
 
     public void clearMessages(final Conversation conversation) {
+        clearMessages(conversation, true);
+    }
+
+    public void dismissOpenedChatNotification(final Conversation conversation) {
+        clearMessages(conversation, false);
+    }
+
+    private void clearMessages(final Conversation conversation, final boolean markDirectReplyRead) {
         synchronized (this.mBacklogMessageCounter) {
             this.mBacklogMessageCounter.remove(conversation);
         }
         synchronized (notifications) {
-            markAsReadIfHasDirectReply(conversation);
+            if (markDirectReplyRead) {
+                markAsReadIfHasDirectReply(conversation);
+            }
             if (notifications.remove(conversation.getUuid()) != null) {
                 cancel(conversation.getUuid(), NOTIFICATION_ID);
                 updateNotification(false, null, true);
