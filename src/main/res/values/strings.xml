@@ -1903,4 +1903,8 @@
     <string name="schedule_message">Schedule message</string>
     <string name="predictive_back_style_title">Predictive back style</string>
     <string name="predictive_back_squircle">Squircle</string>
+    <string name="scheduled_message">Scheduled message</string>
+    <string name="scheduled_send_time">%1$s · %2$s</string>
+    <string name="delete_scheduled_message">Delete scheduled message?</string>
+    <string name="scheduled_message_update_failed">This message could not be changed. It may already be sending.</string>
 </resources>

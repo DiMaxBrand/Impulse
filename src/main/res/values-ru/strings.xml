@@ -1971,4 +1971,8 @@
     <string name="schedule_message">Запланировать сообщение</string>
     <string name="predictive_back_style_title">Стиль жеста «Назад»</string>
     <string name="predictive_back_squircle">Скруглённый контур</string>
+    <string name="scheduled_message">Запланированное сообщение</string>
+    <string name="scheduled_send_time">%1$s · %2$s</string>
+    <string name="delete_scheduled_message">Удалить запланированное сообщение?</string>
+    <string name="scheduled_message_update_failed">Не удалось изменить сообщение. Возможно, оно уже отправляется.</string>
 </resources>

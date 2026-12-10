@@ -2712,11 +2712,6 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
     // its own regardless of where the list ends up landing. hasPositioned only becomes true once
     // the scroll-to-first-unread effect has actually run to completion, so this can no longer
     // fire on that first, not-yet-decided frame.
-    LaunchedEffect(listState, jumping) {
-        snapshotFlow { !jumping && state.requestScrollToUuid.value == null && hasPositioned.value && listState.firstVisibleItemIndex == 0 }
-            .distinctUntilChanged()
-            .collect { atBottom -> if (atBottom) listener.onScrolledToBottom() }
-    }
 
     // Progressive read-marking: mark read only what has actually been on screen (present in
     // visibleItemsInfo — genuinely rendered, not a recycled/off-screen slot), as it happens,
@@ -2743,9 +2738,25 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
     // this LaunchedEffect only restarts on a conversation switch, so isTyping/localTimeForContact
     // — which can flip independently of that — would otherwise be frozen at whatever they were
     // when the effect launched.
+    val scheduled = pendingScheduledMessages(conversation?.getUuid())
+    val scheduledRowCount = scheduled.size
     val latestLeadingCount = rememberUpdatedState(
-        (if (showReplyIndicator) 1 else 0) + (if (localTimeForContact != null) 1 else 0)
+        scheduledRowCount + (if (showReplyIndicator) 1 else 0) + (if (localTimeForContact != null) 1 else 0)
     )
+    val latestScheduledCount = rememberUpdatedState(scheduledRowCount)
+    fun newestMessageIsVisible(): Boolean {
+        if (latestScheduledCount.value == 0) return true
+        val newestKey = latestItems.value.firstOrNull { it is ChatItem.Msg || it is ChatItem.MediaGroup }?.key
+        return newestKey == null || listState.layoutInfo.visibleItemsInfo.any { it.key == newestKey }
+    }
+    LaunchedEffect(listState, jumping) {
+        snapshotFlow {
+            !jumping && state.requestScrollToUuid.value == null && hasPositioned.value &&
+                listState.firstVisibleItemIndex == 0 && newestMessageIsVisible()
+        }.distinctUntilChanged().collect { atBottom ->
+            if (atBottom) listener.onScrolledToBottom()
+        }
+    }
     LaunchedEffect(conversation?.getUuid()) {
         snapshotFlow {
             val leadingCount = latestLeadingCount.value
@@ -2805,7 +2816,7 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
             else if (viewportHeight > 0) -(viewportHeight * offsetFraction).toInt()
             else -800 // fallback if layout not yet measured
         listState.flyToItem(index, scrollOffset = offsetPx)
-        if (index == 0) listener.onScrolledToBottom()
+        if (index == 0 && newestMessageIsVisible()) listener.onScrolledToBottom()
     }
 
     // On first opening a conversation with unread messages, land on the first unread one
@@ -2952,6 +2963,16 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
             flight.prepared = true
         }
     }
+    var previousScheduledCount by remember(conversation?.getUuid()) { mutableIntStateOf(0) }
+    LaunchedEffect(scheduledRowCount) {
+        val added = scheduledRowCount - previousScheduledCount
+        previousScheduledCount = scheduledRowCount
+        if (added > 0 && hasPositioned.value && !jumping && state.requestScrollToUuid.value == null &&
+            listState.firstVisibleItemIndex <= scheduledRowCount && listState.firstVisibleItemScrollOffset == 0
+        ) {
+            listState.scrollToItem(0)
+        }
+    }
     LaunchedEffect(newestArrivalNonce, showReplyIndicator) {
         if (state.sendLaunches.flights.isNotEmpty()) return@LaunchedEffect
         // A message that's also the first of a new day inserts *two* leading items — itself and
@@ -2960,7 +2981,7 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
         // worked for a same-day arrival: the previous newest message's index shifts to 2, not 1,
         // and silently failed the plain `<= 1` check every time a message crossed midnight.
         val extraForDatePill = if (items.getOrNull(1) is ChatItem.DatePill) 1 else 0
-        if (!jumping && state.requestScrollToUuid.value == null && hasPositioned.value && listState.firstVisibleItemIndex <= 1 + extraForDatePill) {
+        if (!jumping && state.requestScrollToUuid.value == null && hasPositioned.value && listState.firstVisibleItemIndex <= scheduledRowCount + 1 + extraForDatePill) {
             requestScroll(0, 0f)
         }
     }
@@ -2997,7 +3018,7 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
                         if (nextIdx >= 0) {
                             // Upper-center, not bottom — goes through the single scroll executor
                             // above so it can't race the pin-to-bottom effect.
-                            requestScroll(nextIdx, 0.70f)
+                            requestScroll(nextIdx + latestLeadingCount.value, 0.70f)
                         }
                         // Start playback after scroll settles to avoid recomposition racing the animation
                         kotlinx.coroutines.delay(400)
@@ -3102,7 +3123,7 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
         val index = items.indexOfFirst { it.key == key }
         if (index >= 0) {
             highlightKey = key
-            scope.launch { listState.flyToItem(index) }
+            scope.launch { listState.flyToItem(index + latestLeadingCount.value) }
         }
     }
 
@@ -3124,15 +3145,18 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
             // and the local-time row, which sit below the first message.
             val localTime = localTimeForContact
             val hasLocalTime = localTime != null && conversation != null
-            val rowsBelowMessages = (if (showReplyIndicator) 1 else 0) + (if (hasLocalTime) 1 else 0)
+            val rowsBelowMessages = scheduledRowCount + (if (showReplyIndicator) 1 else 0) + (if (hasLocalTime) 1 else 0)
             fun lift(position: Int): Modifier =
                 if (experimentalAnimations) Modifier.rubberLift(state.rubber, position) else Modifier
+            itemsIndexed(scheduled, key = { _, item -> "scheduled-${item.id}" }) { index, item ->
+                ScheduledMessageBubble(item, modifier = lift(index))
+            }
             if (showReplyIndicator) {
                 item(key = "typing-indicator") {
                     when {
-                        peerActivity != null -> ActivityBubble(peerActivity, Modifier.animateItem().then(lift(0)))
-                        isTyping || peerReplyStatus == null -> TypingBubble(modifier = Modifier.animateItem().then(lift(0)))
-                        else -> Row(Modifier.animateItem().then(lift(0)).padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        peerActivity != null -> ActivityBubble(peerActivity, Modifier.animateItem().then(lift(scheduledRowCount)))
+                        isTyping || peerReplyStatus == null -> TypingBubble(modifier = Modifier.animateItem().then(lift(scheduledRowCount)))
+                        else -> Row(Modifier.animateItem().then(lift(scheduledRowCount)).padding(horizontal = 16.dp, vertical = 6.dp)) {
                             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                                 ReplyStatusText(peerReplyStatus.code, Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                             }
@@ -3145,7 +3169,7 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
                     LocalTimeForContactRow(
                         zonedDateTime = localTime,
                         contactName = conversation.getName()?.toString() ?: "",
-                        modifier = Modifier.animateItem().then(lift(if (showReplyIndicator) 1 else 0)),
+                        modifier = Modifier.animateItem().then(lift(scheduledRowCount + if (showReplyIndicator) 1 else 0)),
                     )
                 }
             }

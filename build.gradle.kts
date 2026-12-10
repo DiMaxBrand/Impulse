@@ -28,8 +28,8 @@ spotless {
 }
 
 // ---- Release version — edit here ----
-val baseVersionCode = 42944
-val appVersion = "1.16.0-alpha.85+2.20.0"
+val baseVersionCode = 42945
+val appVersion = "1.16.0-alpha.86+2.20.0"
 
 base {
     archivesName.set("Impulse")
@@ -223,6 +223,8 @@ dependencies {
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.2.0")
     implementation("androidx.viewpager:viewpager:1.1.0")
     implementation("androidx.work:work-runtime:2.11.2")
+    // Compile against the Room superclass of WorkManager’s work database for pending reminders.
+    implementation("androidx.room:room-runtime:2.7.0")
     implementation("com.github.open-keychain.open-keychain:openpgp-api:v5.7.1")
     implementation("com.google.android.material:material:1.14.0")
     implementation("com.google.guava:guava:33.6.0-android")

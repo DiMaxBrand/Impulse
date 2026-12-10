@@ -5,6 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import android.util.AtomicFile
+import androidx.work.WorkInfo
+import androidx.work.impl.WorkManagerImpl
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import eu.siacs.conversations.crypto.axolotl.FingerprintStatus
 import eu.siacs.conversations.entities.Conversation
 import eu.siacs.conversations.entities.Conversational
@@ -33,6 +42,23 @@ class ScheduledReminderWorker(context: Context, parameters: WorkerParameters) :
     CoroutineWorker(context, parameters) {
 
     override suspend fun doWork(): Result {
+        val registered = withContext(Dispatchers.IO) {
+            changesLock.withLock {
+                val work = WorkManager.getInstance(applicationContext).getWorkInfoById(id).get()
+                work != null && !work.state.isFinished && active.add(id)
+            }
+        }
+        if (!registered) return Result.failure()
+        return try {
+            deliver()
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable) {
+                changesLock.withLock { active.remove(id) }
+            }
+        }
+    }
+
+    private suspend fun deliver(): Result {
         val conversationId = inputData.getString(CONVERSATION) ?: return Result.failure()
         val directory = inputData.getString(PAYLOAD)?.let { payloadDirectory(applicationContext, it) }
         val manifest = directory?.let { File(it, "payload.json") }
@@ -46,6 +72,7 @@ class ScheduledReminderWorker(context: Context, parameters: WorkerParameters) :
             // Keep reminders enqueued by alpha.81 readable after the update.
             JSONObject().put(BODY, inputData.getString(BODY) ?: return Result.failure())
         }
+        readEdit(applicationContext, id)?.let { payload.put(BODY, it) }
         val service = CompletableDeferred<XmppConnectionService>()
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -109,6 +136,7 @@ class ScheduledReminderWorker(context: Context, parameters: WorkerParameters) :
                     File(directory, "sent").createNewFile()
                     manifest?.delete()
                 }
+                editFile(applicationContext, id).delete()
                 Result.success()
             }
         } finally {
@@ -124,6 +152,101 @@ class ScheduledReminderWorker(context: Context, parameters: WorkerParameters) :
 
         private fun payloadDirectory(context: Context, id: String): File =
             File(context.filesDir, "attachments/scheduled/$id")
+
+        private const val SEND_AT = "send_at"
+        private val changes = MutableStateFlow(0)
+        private val changesLock = Mutex()
+        private val active = mutableSetOf<UUID>()
+
+        private fun editFile(context: Context, id: UUID) =
+            AtomicFile(File(context.filesDir, "scheduled-edits/$id"))
+
+        private fun readEdit(context: Context, id: UUID): String? = try {
+            editFile(context, id).readFully().decodeToString()
+        } catch (_: java.io.FileNotFoundException) {
+            null
+        }
+
+        // WorkInfo intentionally omits input data. Read the pinned WorkManager runtime's
+        // work spec so reminders queued before this UI shipped appear as well.
+        @Suppress("RestrictedApi")
+        private fun spec(context: Context, id: UUID) =
+            (WorkManager.getInstance(context) as WorkManagerImpl).workDatabase.workSpecDao().getWorkSpec(id.toString())
+
+        internal fun observe(context: Context, conversationId: String) =
+            WorkManager.getInstance(context)
+                .getWorkInfosByTagFlow(ScheduledReminderWorker::class.java.name)
+                .combine(changes) { work, _ ->
+                    work.filterNot { it.state.isFinished }.mapNotNull { info ->
+                        try {
+                            val spec = spec(context, info.id) ?: return@mapNotNull null
+                            if (spec.input.getString(CONVERSATION) != conversationId) return@mapNotNull null
+                            val directory = spec.input.getString(PAYLOAD)?.let { payloadDirectory(context, it) }
+                            val payload = directory?.let { JSONObject(File(it, "payload.json").readText()) }
+                            val attachments = payload?.optJSONArray("attachments") ?: JSONArray()
+                            val names = (0 until attachments.length()).map { index ->
+                                val item = attachments.getJSONObject(index)
+                                if (item.has("location")) null else File(item.getString("file")).name
+                            }
+                            PendingScheduledMessage(
+                                info.id,
+                                readEdit(context, info.id) ?: payload?.optString(BODY)
+                                    ?: spec.input.getString(BODY).orEmpty(),
+                                names,
+                                spec.input.getLong(SEND_AT, spec.lastEnqueueTime + spec.initialDelay),
+                                info.state == WorkInfo.State.ENQUEUED,
+                            )
+                        } catch (_: IOException) {
+                            null
+                        } catch (_: org.json.JSONException) {
+                            null
+                        }
+                    }.sortedBy { it.sendAt }
+                }.flowOn(Dispatchers.IO)
+
+        internal suspend fun edit(context: Context, item: PendingScheduledMessage, body: String): Boolean =
+            mutate(context, item.id) {
+                if (body.isBlank() && item.attachments.isEmpty()) return@mutate false
+                val file = editFile(context, item.id)
+                val stream = file.startWrite()
+                try {
+                    stream.write(body.encodeToByteArray())
+                    file.finishWrite(stream)
+                } catch (e: IOException) {
+                    file.failWrite(stream)
+                    throw e
+                }
+                true
+            }
+
+        internal suspend fun delete(context: Context, item: PendingScheduledMessage): Boolean =
+            mutate(context, item.id) {
+                val directory = spec(context, item.id)?.input?.getString(PAYLOAD)
+                    ?.let { payloadDirectory(context, it) }
+                WorkManager.getInstance(context).cancelWorkById(item.id).result.get()
+                directory?.let { File(it, "payload.json").delete() }
+                // A retry can already have delivered one attachment. Keep its managed file.
+                if (WorkManager.getInstance(context).getWorkInfoById(item.id).get()?.runAttemptCount == 0) {
+                    directory?.deleteRecursively()
+                }
+                editFile(context, item.id).delete()
+                true
+            }
+
+        private suspend fun mutate(context: Context, id: UUID, operation: () -> Boolean): Boolean =
+            withContext(Dispatchers.IO) {
+                changesLock.withLock {
+                    val work = WorkManager.getInstance(context).getWorkInfoById(id).get()
+                    if (id in active || work?.state != WorkInfo.State.ENQUEUED) return@withLock false
+                    try {
+                        operation().also { success -> if (success) changes.update { it + 1 } }
+                    } catch (_: IOException) {
+                        false
+                    } catch (_: java.util.concurrent.ExecutionException) {
+                        false
+                    }
+                }
+            }
 
         internal fun needsKeyTrust(conversation: Conversation): Boolean {
             val service = conversation.getAccount().axolotlService
@@ -177,7 +300,7 @@ class ScheduledReminderWorker(context: Context, parameters: WorkerParameters) :
                 )
                 val request = OneTimeWorkRequestBuilder<ScheduledReminderWorker>()
                     .setInitialDelay((at - System.currentTimeMillis()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
-                    .setInputData(workDataOf(CONVERSATION to conversation.getUuid(), PAYLOAD to payloadId))
+                    .setInputData(workDataOf(CONVERSATION to conversation.getUuid(), PAYLOAD to payloadId, SEND_AT to at))
                     .build()
                 WorkManager.getInstance(context).enqueue(request).result.get()
                 enqueued = true
@@ -196,3 +319,12 @@ class ScheduledReminderWorker(context: Context, parameters: WorkerParameters) :
         }
     }
 }
+
+
+internal data class PendingScheduledMessage(
+    val id: UUID,
+    val body: String,
+    val attachments: List<String?>,
+    val sendAt: Long,
+    val editable: Boolean,
+)
