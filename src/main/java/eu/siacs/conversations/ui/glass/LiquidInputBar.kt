@@ -144,7 +144,12 @@ fun LiquidInputBar(
             }
         }
         Column(barModifier) {
-            if (!readOnly) eu.siacs.conversations.ui.ReplyStatusComposerChip(state, listener)
+            if (!readOnly) {
+                eu.siacs.conversations.ui.ReplyStatusComposerChip(state, listener)
+                if (state.recordingState.value !is RecordingUiState.Active) {
+                    eu.siacs.conversations.ui.FormattingCompatibilityNotice(state.inputText.value)
+                }
+            }
             if (host != null) {
                 FluidGlassHost(backdrop.base, host, Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth()) { barContent() }

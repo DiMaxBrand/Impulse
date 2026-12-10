@@ -1907,4 +1907,17 @@
     <string name="scheduled_send_time">%1$s · %2$s</string>
     <string name="delete_scheduled_message">Delete scheduled message?</string>
     <string name="scheduled_message_update_failed">This message could not be changed. It may already be sending.</string>
+    <string name="format_text">Format text</string>
+    <string name="format_bold">Bold</string>
+    <string name="format_italic">Italic</string>
+    <string name="format_underline">Underline</string>
+    <string name="format_strikethrough">Strikethrough</string>
+    <string name="format_monospace">Monospace</string>
+    <string name="format_red">Red</string>
+    <string name="format_orange">Orange</string>
+    <string name="format_green">Green</string>
+    <string name="format_blue">Blue</string>
+    <string name="format_purple">Purple</string>
+    <string name="format_pink">Pink</string>
+    <string name="format_older_clients">Older versions may show some formatting as plain text.</string>
 </resources>

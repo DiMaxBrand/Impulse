@@ -1975,4 +1975,17 @@
     <string name="scheduled_send_time">%1$s · %2$s</string>
     <string name="delete_scheduled_message">Удалить запланированное сообщение?</string>
     <string name="scheduled_message_update_failed">Не удалось изменить сообщение. Возможно, оно уже отправляется.</string>
+    <string name="format_text">Форматирование</string>
+    <string name="format_bold">Полужирный</string>
+    <string name="format_italic">Курсив</string>
+    <string name="format_underline">Подчёркнутый</string>
+    <string name="format_strikethrough">Зачёркнутый</string>
+    <string name="format_monospace">Моноширинный</string>
+    <string name="format_red">Красный</string>
+    <string name="format_orange">Оранжевый</string>
+    <string name="format_green">Зелёный</string>
+    <string name="format_blue">Синий</string>
+    <string name="format_purple">Фиолетовый</string>
+    <string name="format_pink">Розовый</string>
+    <string name="format_older_clients">В старых версиях часть форматирования может отображаться обычным текстом.</string>
 </resources>

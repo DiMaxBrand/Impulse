@@ -8317,6 +8317,7 @@ private fun buildAnnotatedBody(
             // doesn't crowd the message text itself.
             body.append(rawBody)
         }
+        applyExtendedMessageFormatting(body, contentColor)
         val emojiMatcher = eu.siacs.conversations.utils.Emoticons.getEmojiPattern(body).matcher(body)
         while (emojiMatcher.find()) {
             if (emojiMatcher.start() < emojiMatcher.end()) {
@@ -8347,6 +8348,7 @@ private fun buildAnnotatedBody(
             }
         }
         eu.siacs.conversations.utils.StylingHelper.format(body, contentColor.toArgb())
+        removeRenderedChatStyleMarkers(body)
         de.gultsch.common.Linkify.addLinks(body)
         if (!highlightTerms.isNullOrEmpty() && hitBg != androidx.compose.ui.graphics.Color.Unspecified) {
             val text = body.toString()
@@ -8397,6 +8399,8 @@ private fun spannableToAnnotated(
                     }
                     if (style != null) addStyle(style, start, end)
                 }
+                is android.text.style.UnderlineSpan ->
+                    addStyle(androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline), start, end)
                 is android.text.style.StrikethroughSpan ->
                     addStyle(androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough), start, end)
                 is android.text.style.TypefaceSpan ->
@@ -8436,6 +8440,20 @@ private fun spannableToAnnotated(
                         ),
                         start, end,
                     )
+                }
+            }
+        }
+        for (underline in spannable.getSpans(0, spannable.length, android.text.style.UnderlineSpan::class.java)) {
+            val from = spannable.getSpanStart(underline)
+            val to = spannable.getSpanEnd(underline)
+            for (strike in spannable.getSpans(from, to, android.text.style.StrikethroughSpan::class.java)) {
+                val start = maxOf(from, spannable.getSpanStart(strike))
+                val end = minOf(to, spannable.getSpanEnd(strike))
+                if (start < end) {
+                    val decorations = androidx.compose.ui.text.style.TextDecoration
+                    addStyle(androidx.compose.ui.text.SpanStyle(textDecoration = decorations.combine(
+                        listOf(decorations.Underline, decorations.LineThrough),
+                    )), start, end)
                 }
             }
         }
@@ -8613,6 +8631,7 @@ private fun InputBar(state: ConversationScreenState, listener: ConversationScree
     // Keep the selected reply status visually separate from the gray draft composer. It describes
     // the sender's current status; it is not part of the unsent message being typed below.
     ReplyStatusComposerChip(state, listener)
+    if (recording !is RecordingUiState.Active) FormattingCompatibilityNotice(text)
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = archModifier,
@@ -8885,6 +8904,15 @@ internal fun ComposerTextField(
     enabled: Boolean = true,
     onLayoutInfo: ((lines: Int, lastLineFill: Float) -> Unit)? = null,
 ) {
+    var formattingSelection by remember(state.conversation.value?.getUuid()) {
+        mutableStateOf<FormattingSelection?>(null)
+    }
+    val showFormattingDialog by rememberUpdatedState<(FormattingSelection) -> Unit>(
+        { formattingSelection = it },
+    )
+    formattingSelection?.let { selection ->
+        ComposerFormattingDialog(selection) { formattingSelection = null }
+    }
     val currentLayoutInfo by androidx.compose.runtime.rememberUpdatedState(onLayoutInfo)
     fun reportLayout(editText: EditText) {
         val callback = currentLayoutInfo ?: return
@@ -8926,6 +8954,7 @@ internal fun ComposerTextField(
         AndroidView(
             factory = { ctx ->
                 EditText(ctx).apply {
+                    customSelectionActionModeCallback = formattingAction(this) { showFormattingDialog(it) }
                     background = null
                     setPadding(0, 0, 0, 0)
                     maxLines = 6
