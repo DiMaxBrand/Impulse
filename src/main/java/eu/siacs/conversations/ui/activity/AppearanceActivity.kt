@@ -36,6 +36,7 @@ import eu.siacs.conversations.ui.AppearanceSettings
 import eu.siacs.conversations.ui.AppearanceState
 import eu.siacs.conversations.ui.ImpulseExpressiveTheme
 import eu.siacs.conversations.ui.QuickReactionDialogFragment
+import eu.siacs.conversations.ui.ScreenPredictiveBack
 import eu.siacs.conversations.ui.util.SettingsUtils
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -62,8 +63,8 @@ class AppearanceActivity : ActionBarActivity() {
                 val glassOn = eu.siacs.conversations.ui.LiquidGlass.supported &&
                     settings.interfaceStyle.value == eu.siacs.conversations.ui.InterfaceStyle.GLASS.key
                 var playgroundOrigin by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-                BackHandler(enabled = page != AppearancePage.MAIN) {
-                    page = if (page == AppearancePage.PLAYGROUND) AppearancePage.LAB else AppearancePage.MAIN
+                BackHandler(enabled = page == AppearancePage.PLAYGROUND) {
+                    page = AppearancePage.LAB
                 }
                 val pickImage = rememberLauncherForActivityResult(
                     ActivityResultContracts.GetContent()) { uri -> if (uri != null) importBackground(settings, uri) }
@@ -72,12 +73,17 @@ class AppearanceActivity : ActionBarActivity() {
                     celebrate = celebrate,
                     haptics = settings.haptics.value,
                 ) {
+                ScreenPredictiveBack(
+                    current = page,
+                    previous = if (page == AppearancePage.BUBBLES || page == AppearancePage.LAB) AppearancePage.MAIN else null,
+                    onBack = { page = it },
+                ) { shownPage ->
                 Scaffold(
                     containerColor = androidx.compose.ui.graphics.Color.Transparent,
                     topBar = {
                         // The playground has its own top row; the bar goes away while it is open.
                         androidx.compose.animation.AnimatedVisibility(
-                            visible = page != AppearancePage.PLAYGROUND,
+                            visible = shownPage != AppearancePage.PLAYGROUND,
                             enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
                             exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(2000)) +
                                 androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(800)),
@@ -85,7 +91,7 @@ class AppearanceActivity : ActionBarActivity() {
                         TopAppBar(
                             title = {
                                 Text(stringResource(
-                                    when (page) {
+                                    when (shownPage) {
                                         AppearancePage.BUBBLES -> R.string.pref_chat_bubbles
                                         AppearancePage.LAB -> R.string.glass_lab_title
                                         else -> R.string.appearance_screen_title
@@ -108,7 +114,7 @@ class AppearanceActivity : ActionBarActivity() {
                     Box(Modifier.padding(padding)) {
                         AppearanceScreen(
                             settings = settings,
-                            page = page,
+                            page = shownPage,
                             dynamicAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
                             onThemeChosen = { value ->
                                 settings.theme.set(value)
@@ -131,6 +137,7 @@ class AppearanceActivity : ActionBarActivity() {
                             },
                         )
                     }
+                }
                 }
                 }
             }

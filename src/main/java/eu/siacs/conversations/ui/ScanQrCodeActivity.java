@@ -39,7 +39,6 @@ import android.view.TextureView;
 import android.view.TextureView.SurfaceTextureListener;
 import android.view.View;
 import android.view.WindowManager;
-import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -192,19 +191,6 @@ public final class ScanQrCodeActivity extends AppCompatActivity
         cameraThread.start();
         cameraHandler = new Handler(cameraThread.getLooper());
 
-        // Predictive back: OnBackPressedCallback instead of overriding the deprecated
-        // onBackPressed() lets the system show its live back-gesture preview/animation.
-        getOnBackPressedDispatcher()
-                .addCallback(
-                        this,
-                        new OnBackPressedCallback(true) {
-                            @Override
-                            public void handleOnBackPressed() {
-                                scannerView.setVisibility(View.GONE);
-                                setResult(RESULT_CANCELED);
-                                postFinish();
-                            }
-                        });
     }
 
     @Override
@@ -280,6 +266,9 @@ public final class ScanQrCodeActivity extends AppCompatActivity
     }
 
     public void handleResult(final Result scanResult) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
         vibrator.vibrate(VIBRATE_DURATION);
 
         scannerView.setIsResult(true);

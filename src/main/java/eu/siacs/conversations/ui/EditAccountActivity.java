@@ -122,6 +122,15 @@ public class EditAccountActivity extends OmemoActivity
     private AlertDialog mCaptchaDialog = null;
     private Jid jidToEdit;
     private boolean mInitMode = false;
+    private final OnBackPressedCallback abandonAccountSetup = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
+            deleteAccountAndReturnIfNecessary();
+            setEnabled(false);
+            getOnBackPressedDispatcher().onBackPressed();
+        }
+    };
+
     private Boolean mForceRegister = null;
     private boolean mUsernameMode = false;
     private boolean mShowOptions = false;
@@ -710,21 +719,8 @@ public class EditAccountActivity extends OmemoActivity
                     requestPermissionAndScanQrCode();
                 });
 
-        // Predictive back: OnBackPressedCallback instead of overriding the deprecated
-        // onBackPressed() lets the system show its live back-gesture preview/animation. Runs the
-        // same cleanup as before, then disables itself and re-dispatches so the default back
-        // behavior (finishing this activity) still happens.
-        getOnBackPressedDispatcher()
-                .addCallback(
-                        this,
-                        new OnBackPressedCallback(true) {
-                            @Override
-                            public void handleOnBackPressed() {
-                                deleteAccountAndReturnIfNecessary();
-                                setEnabled(false);
-                                getOnBackPressedDispatcher().onBackPressed();
-                            }
-                        });
+        // Normal account editing can use the system animation. Initial setup needs cleanup.
+        getOnBackPressedDispatcher().addCallback(this, abandonAccountSetup);
     }
 
     private void onEditYourNameClicked(View view) {
@@ -832,6 +828,7 @@ public class EditAccountActivity extends OmemoActivity
                             : null;
             Log.d(Config.LOGTAG, "force register=" + mForceRegister);
             this.mInitMode = init || this.jidToEdit == null;
+            abandonAccountSetup.setEnabled(this.mInitMode);
             // Enable username mode when in init (onboarding) mode with hardcoded on-chat.ru
             if (this.mInitMode && this.jidToEdit == null) {
                 this.mUsernameMode = true;
@@ -928,6 +925,7 @@ public class EditAccountActivity extends OmemoActivity
                 this.mAccount =
                         xmppConnectionService.findAccountByJid(Jid.of(mSavedInstanceAccount));
                 this.mInitMode = mSavedInstanceInit;
+                abandonAccountSetup.setEnabled(this.mInitMode);
                 init = false;
             } catch (IllegalArgumentException e) {
                 this.mAccount = null;

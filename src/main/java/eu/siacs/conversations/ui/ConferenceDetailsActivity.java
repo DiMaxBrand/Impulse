@@ -64,6 +64,12 @@ public class ConferenceDetailsActivity extends XmppActivity
 
     private Conversation mConversation;
     private ActivityMucDetailsBinding binding;
+    private final OnBackPressedCallback closeTopicEditor = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
+            hideEditor();
+        }
+    };
     private MediaAdapter mMediaAdapter;
     private UserPreviewAdapter mUserPreviewAdapter;
     private String uuid = null;
@@ -313,25 +319,8 @@ public class ConferenceDetailsActivity extends XmppActivity
                     startActivity(intent);
                 });
 
-        // Predictive back: OnBackPressedCallback instead of overriding the deprecated
-        // onBackPressed() lets the system show its live back-gesture preview/animation. Only
-        // intercepts back while the name/topic editor is open (to close it instead of leaving the
-        // screen); otherwise disables itself and re-dispatches so the default back behavior
-        // (finishing this activity) still happens.
-        getOnBackPressedDispatcher()
-                .addCallback(
-                        this,
-                        new OnBackPressedCallback(true) {
-                            @Override
-                            public void handleOnBackPressed() {
-                                if (binding.mucEditor.getVisibility() == View.VISIBLE) {
-                                    hideEditor();
-                                } else {
-                                    setEnabled(false);
-                                    getOnBackPressedDispatcher().onBackPressed();
-                                }
-                            }
-                        });
+        // When there is no editor to close, let Android own the activity exit from gesture start.
+        getOnBackPressedDispatcher().addCallback(this, closeTopicEditor);
     }
 
     @Override
@@ -414,6 +403,7 @@ public class ConferenceDetailsActivity extends XmppActivity
         if (this.binding.mucEditor.getVisibility() == View.GONE) {
             final MucOptions mucOptions = mConversation.getMucOptions();
             this.binding.mucEditor.setVisibility(View.VISIBLE);
+            closeTopicEditor.setEnabled(true);
             this.binding.mucDisplay.setVisibility(View.GONE);
             this.binding.editMucNameButton.setImageResource(R.drawable.ic_cancel_24dp);
             this.binding.editMucNameButton.setContentDescription(getString(R.string.cancel));
@@ -454,6 +444,7 @@ public class ConferenceDetailsActivity extends XmppActivity
     }
 
     private void hideEditor() {
+        closeTopicEditor.setEnabled(false);
         this.binding.mucEditor.setVisibility(View.GONE);
         this.binding.mucDisplay.setVisibility(View.VISIBLE);
         this.binding.editMucNameButton.setImageResource(R.drawable.ic_edit_24dp);
