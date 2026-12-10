@@ -121,8 +121,10 @@ internal fun AttachCardOverlay(state: ConversationScreenState, listener: Convers
     }
     PredictiveBackHandler(enabled = open && !state.replyStatusPickerVisible.value) { backEvents ->
         try {
+            var previousProgress = 0f
             backEvents.collect { event ->
-                val p = event.progress.coerceIn(0f, 1f)
+                val p = smoothBackProgress(previousProgress, event.progress.coerceIn(0f, 1f))
+                previousProgress = p
                 val eased = p * p * (3f - 2f * p)
                 // Reuse the card's actual container-transform progress: the gesture owns its
                 // first third, and the existing close animation takes it the rest of the way.

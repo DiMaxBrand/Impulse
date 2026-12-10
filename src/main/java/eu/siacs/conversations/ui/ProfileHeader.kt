@@ -271,6 +271,8 @@ internal fun ProfileHeader(
     metrics: HeaderMetrics,
     glass: Boolean,
     tilt: State<Offset>,
+    destination: androidx.compose.ui.geometry.Rect? = null,
+    travel: Float = 0f,
     onClick: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -293,15 +295,16 @@ internal fun ProfileHeader(
 
     // End inside the actual cutout, not as a second dot underneath it.
     val pose = cameraMergePose(metrics, p2, cx1, cy1, w1, h1)
-    val cx = pose.x
-    val cy = pose.y
-    val w = pose.width
-    val h = pose.height
+    val cx = destination?.let { lerpF(pose.x, it.center.x, travel) } ?: pose.x
+    val cy = destination?.let { lerpF(pose.y, it.center.y, travel) } ?: pose.y
+    val w = destination?.let { lerpF(pose.width, it.width, travel) } ?: pose.width
+    val h = destination?.let { lerpF(pose.height, it.height, travel) } ?: pose.height
     val left = cx - w / 2f
     val top = cy - h / 2f
     val round = min(w, h) / 2f
-    val topCorner = lerpF(0f, round, p1).coerceAtMost(round)
-    val bottomCorner = lerpF(metrics.bigCorner, round, p1).coerceAtMost(round)
+    val roundness = lerpF(p1, 1f, travel)
+    val topCorner = lerpF(0f, round, roundness).coerceAtMost(round)
+    val bottomCorner = lerpF(metrics.bigCorner, round, roundness).coerceAtMost(round)
     var blend by remember { mutableFloatStateOf(0f) }
     val joinRadius = blend * ease(((1f - p2) / 0.12f).coerceIn(0f, 1f))
     val absorption = cameraAbsorption(p2, top - (metrics.camY + metrics.camR),
@@ -391,7 +394,9 @@ internal fun ProfileHeader(
         Modifier
             .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
             .size(wDp, hDp)
-            .graphicsLayer { alpha = if (p2 < 1f) 1f else 0f }
+            .graphicsLayer {
+                alpha = if (p2 >= 1f) 0f else 1f - ((travel - 0.94f) / 0.06f).coerceIn(0f, 1f)
+            }
             .clip(RoundedCornerShape(topStart = with(density) { topCorner.toDp() }, topEnd = with(density) { topCorner.toDp() },
                 bottomEnd = with(density) { bottomCorner.toDp() }, bottomStart = with(density) { bottomCorner.toDp() }))
             .pointerInput(Unit) { detectTapGestures(onTap = { onClick() }) },

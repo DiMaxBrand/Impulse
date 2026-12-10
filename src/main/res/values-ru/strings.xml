@@ -1969,4 +1969,6 @@
     <string name="reminder_schedule_failed">Не удалось запланировать напоминание. Черновик сохранён.</string>
     <string name="scheduled_reminder">Напоминание</string>
     <string name="schedule_message">Запланировать сообщение</string>
+    <string name="predictive_back_style_title">Стиль жеста «Назад»</string>
+    <string name="predictive_back_squircle">Скруглённый контур</string>
 </resources>

@@ -127,7 +127,9 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
 
         override fun handleOnBackProgressed(backEvent: BackEventCompat) {
             if (!predictiveReturnActive) return
-            ChatNavigationMotion.updateReturnProgress(backEvent.progress, backEvent.touchY)
+            ChatNavigationMotion.updateReturnProgress(
+                smoothBackProgress(ChatNavigationMotion.returnProgress, backEvent.progress), backEvent.touchY,
+            )
         }
 
         override fun handleOnBackCancelled() {
@@ -1740,10 +1742,13 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
 
     override fun onOpenDetails() {
         val c = conversation ?: return
+        val avatarBounds = ChatNavigationMotion.targetAvatarBounds?.takeUnless { it.isEmpty }?.let {
+            android.graphics.RectF(it.left, it.top, it.right, it.bottom)
+        }
         if (c.getMode() == Conversational.MODE_SINGLE) {
-            requireXmppActivity().switchToContactDetails(c.getContact())
+            requireXmppActivity().switchToContactDetails(c.getContact(), null, avatarBounds)
         } else {
-            ConferenceDetailsActivity.open(requireActivity(), c)
+            ConferenceDetailsActivity.open(requireActivity(), c, avatarBounds)
         }
     }
 

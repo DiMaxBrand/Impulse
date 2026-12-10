@@ -138,6 +138,7 @@ internal class AppearanceSettings(private val prefs: SharedPreferences, private 
     val backgroundDim = Num(AppearanceState.CHAT_BACKGROUND_DIM, 30)
     val backgroundImage = Str(AppearanceState.CHAT_BACKGROUND_IMAGE, "")
     val animations = Str(AppearanceState.ANIMATION_LEVEL, "full")
+    val predictiveBack = Str(PredictiveBackStyle.PREF_KEY, PredictiveBackStyle.DEFAULT.key)
     val interfaceStyle = Str(LiquidGlass.PREF_KEY, InterfaceStyle.MATERIAL.key)
     val haptics = Bool(AppearanceState.HAPTICS, true)
 
@@ -453,6 +454,12 @@ private fun MainPage(
                     stringResource(R.string.interface_style_title),
                     stringResource(InterfaceStyle.of(s.interfaceStyle.value).titleRes),
                 ) { openPicker = "style" }
+                PickerSource(
+                    "predictive_back", openPicker == "predictive_back", GroupPosition.SINGLE,
+                    R.drawable.ic_arrow_back_24dp,
+                    stringResource(R.string.predictive_back_style_title),
+                    stringResource(PredictiveBackStyle.fromKey(s.predictiveBack.value).title),
+                ) { openPicker = "predictive_back" }
                 // The Glass lab: only while the glass style is on.
                 AnimatedVisibility(
                     visible = LiquidGlass.supported && s.interfaceStyle.value == InterfaceStyle.GLASS.key,
@@ -607,6 +614,31 @@ private fun MainPage(
                     onStyleChosen(picked)
                 }
               }
+            }
+            PickerCard("predictive_back", openPicker == "predictive_back", { openPicker = null }) {
+                Column(Modifier.padding(vertical = 16.dp)) {
+                    Text(
+                        stringResource(R.string.predictive_back_style_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    )
+                    PredictiveBackStyle.entries.forEach { style ->
+                        ListItem(
+                            leadingContent = {
+                                RadioButton(
+                                    selected = PredictiveBackStyle.fromKey(s.predictiveBack.value) == style,
+                                    onClick = null,
+                                )
+                            },
+                            headlineContent = { Text(stringResource(style.title)) },
+                            modifier = Modifier.clickable {
+                                s.predictiveBack.set(style.key)
+                                openPicker = null
+                            },
+                            colors = rowColors(),
+                        )
+                    }
+                }
             }
             PickerCard("accent", openPicker == "accent", { openPicker = null }) {
                 AccentPickerContent(s.accentSeed.value) { seed ->

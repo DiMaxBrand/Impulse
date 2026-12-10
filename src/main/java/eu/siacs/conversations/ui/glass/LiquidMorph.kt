@@ -409,8 +409,10 @@ fun LiquidMenuOverlay(
     LaunchedEffect(state.open, state.settleRequests) { state.settle() }
     PredictiveBackHandler(enabled = state.open) { backEvents ->
         try {
+            var previousProgress = 0f
             backEvents.collect { event ->
-                val progress = event.progress.coerceIn(0f, 1f)
+                val progress = eu.siacs.conversations.ui.smoothBackProgress(previousProgress, event.progress.coerceIn(0f, 1f))
+                previousProgress = progress
                 val eased = progress * progress * (3f - 2f * progress)
                 val rubber = 0.035f * 4f * progress * (1f - progress)
                 if (predictiveCollapse) {

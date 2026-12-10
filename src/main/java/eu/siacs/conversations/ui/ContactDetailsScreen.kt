@@ -1,6 +1,15 @@
 package eu.siacs.conversations.ui
 
+import android.app.Activity
 import android.graphics.Bitmap
+import android.graphics.RectF
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.animate
+import androidx.compose.ui.geometry.Rect
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -122,6 +131,7 @@ internal fun ProfileDetailsLayout(
     loadAvatar: () -> Bitmap?,
     onAvatar: () -> Unit,
     onBack: () -> Unit,
+    allowPredictive: Boolean = true,
     body: @Composable (Float) -> Unit,
 ) {
     val glass = rememberLiquidGlassEnabled()
@@ -129,6 +139,69 @@ internal fun ProfileDetailsLayout(
     val view = LocalView.current
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
+
+    val activity = LocalContext.current as? Activity
+    val target = remember(activity) {
+        @Suppress("DEPRECATION")
+        val rect = activity?.intent?.getParcelableExtra<RectF>("profile_back_avatar")
+        rect?.takeUnless { it.isEmpty }?.let { Rect(it.left, it.top, it.right, it.bottom) }
+    }
+    val window = activity?.window
+    var backActive by remember { mutableStateOf(false) }
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    var backDirection by remember { mutableFloatStateOf(1f) }
+    var backVertical by remember { mutableFloatStateOf(0f) }
+    var backScroll by remember { mutableFloatStateOf(0f) }
+    val backStyle = AppearanceState.predictiveBackStyle
+
+    PredictiveBackHandler(
+        enabled = allowPredictive && target != null && window != null &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !AppearanceState.noMotion,
+    ) { events ->
+        var originY = 0f
+        var committed = false
+        var oldBackground: android.graphics.drawable.Drawable? = null
+        try {
+            events.collect { event ->
+                if (!backActive) {
+                    oldBackground = window?.decorView?.background
+                    window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                    activity?.setTranslucent(true)
+                    originY = event.touchY
+                    backScroll = scroll.value.toFloat()
+                    backDirection = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                    backActive = true
+                }
+                backProgress = smoothBackProgress(backProgress, event.progress)
+                backVertical = event.touchY - originY
+            }
+            if (backActive) {
+                val releasedAt = backProgress
+                animate(0f, 1f, animationSpec = spring(dampingRatio = 1f, stiffness = 700f)) { value, _ ->
+                    backProgress = releasedAt + (1f - releasedAt) * value
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    activity?.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
+                }
+            }
+            committed = true
+            activity?.finish() ?: onBack()
+        } catch (_: CancellationException) {
+            if (backActive) {
+                animate(backProgress, 0f, animationSpec = spring(dampingRatio = 1f, stiffness = 650f)) { value, _ ->
+                    backProgress = value
+                }
+            }
+        } finally {
+            if (backActive && !committed) {
+                backActive = false
+                backProgress = 0f
+                backVertical = 0f
+                window?.setBackgroundDrawable(oldBackground)
+                activity?.setTranslucent(false)
+            }
+        }
+    }
 
     // The picture.
     var avatarBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -175,7 +248,7 @@ internal fun ProfileDetailsLayout(
     val tilt = rememberTilt(glass)
 
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).nestedScroll(connection),
+        Modifier.fillMaxSize().nestedScroll(connection),
     ) {
         val width = with(density) { maxWidth.toPx() }
         val statusTop = WindowInsets.statusBars.getTop(density).toFloat()
@@ -222,42 +295,56 @@ internal fun ProfileDetailsLayout(
             }
         }
 
-        Box(Modifier.fillMaxSize().layerBackdrop(backdrop).background(MaterialTheme.colorScheme.surface)) {
-            if (name != null) {
-                Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-                    Spacer(Modifier.height(with(density) { bigHeight.toDp() }))
-                    val mergeProgress = ((s - metrics.toCircle) / (metrics.toCamera - metrics.toCircle)).coerceIn(0f, 1f)
-                    body(profileTitleAlphas(mergeProgress).first)
-                    Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars).height(40.dp))
-                }
-                // The toolbar's surface belongs behind the whole camera/photo merge.
-                // Drawing it over the merge washed both the black neck and camera to grey.
-                val barProgress = ((s - metrics.toCircle) / (metrics.toCamera - metrics.toCircle)).coerceIn(0f, 1f)
-                Box(Modifier.fillMaxWidth().height(110.dp).background(Brush.verticalGradient(
-                    listOf(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f * barProgress), Color.Transparent),
-                )))
-                ProfileHeader(
-                    bitmap = avatarImage,
-                    tint = tint,
-                    scroll = s,
-                    pull = pull.value,
-                    metrics = metrics,
-                    glass = glass,
-                    tilt = tilt,
-                    onClick = onAvatar,
-                )
-            }
-        }
+        val initial = if (backActive) backScroll else s
+        val inCamera = metrics.hasCamera && initial > metrics.toCircle
+        val threshold = if (inCamera) 0.15f else 0f
+        val release = ((backProgress - threshold) / (1f - threshold)).coerceIn(0f, 1f)
+        val form = (release / 0.55f).coerceIn(0f, 1f)
+        val easedForm = form * form * (3f - 2f * form)
+        val avatarScroll = if (backActive) initial + (metrics.toCircle - initial) * easedForm else s
+        val travel = if (backActive) release * release * (3f - 2f * release) else 0f
+        val bodyShift = if (backActive && inCamera) {
+            (initial - metrics.toCircle).coerceAtMost(with(density) { 84.dp.toPx() }) * easedForm
+        } else 0f
 
-        // The bar over the head: a back button, and the name once the picture has gone into the camera.
-        TopBar(
-            title = name.orEmpty(),
-            scroll = s,
-            metrics = metrics,
-            glass = glass,
-            glassStack = glassStack,
-            onBack = onBack,
-        )
+        val detailsLayer = Modifier.fillMaxSize().graphicsLayer {
+            if (backActive) applyBackPageMotion(backStyle, backProgress, backDirection, backVertical)
+        }
+        Box(detailsLayer) {
+            Box(Modifier.fillMaxSize().layerBackdrop(backdrop).background(MaterialTheme.colorScheme.surface)) {
+                if (name != null) {
+                    Column(Modifier.fillMaxSize().verticalScroll(scroll, enabled = !backActive)
+                        .graphicsLayer { translationY = bodyShift }) {
+                        Spacer(Modifier.height(with(density) { bigHeight.toDp() }))
+                        val mergeProgress = ((s - metrics.toCircle) / (metrics.toCamera - metrics.toCircle)).coerceIn(0f, 1f)
+                        body(profileTitleAlphas(mergeProgress).first)
+                        Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars).height(40.dp))
+                    }
+                    val barProgress = ((s - metrics.toCircle) / (metrics.toCamera - metrics.toCircle)).coerceIn(0f, 1f)
+                    Box(Modifier.fillMaxWidth().height(110.dp).background(Brush.verticalGradient(
+                        listOf(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f * barProgress), Color.Transparent),
+                    )))
+                    if (!backActive) {
+                        ProfileHeader(avatarImage, tint, s, pull.value, metrics, glass, tilt, onClick = onAvatar)
+                    }
+                }
+            }
+            TopBar(name.orEmpty(), s, metrics, glass, glassStack, onBack)
+        }
+        if (backActive && name != null) {
+            ProfileHeader(
+                bitmap = avatarImage,
+                tint = tint,
+                scroll = avatarScroll,
+                pull = pull.value * (1f - travel),
+                metrics = metrics,
+                glass = glass,
+                tilt = tilt,
+                destination = target,
+                travel = travel,
+                onClick = {},
+            )
+        }
     }
 }
 

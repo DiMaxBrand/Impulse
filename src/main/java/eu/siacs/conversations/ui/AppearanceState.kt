@@ -68,6 +68,8 @@ object AppearanceState {
         private set
     var backgroundImagePath by mutableStateOf<String?>(null)
         private set
+    internal var predictiveBackStyle by mutableStateOf(PredictiveBackStyle.DEFAULT)
+        private set
     var animationLevel by mutableStateOf(AnimationLevel.FULL)
         private set
     /** "Align messages to the left": our own messages sit on the left like everyone's. */
@@ -121,6 +123,7 @@ object AppearanceState {
         chatBackground = ChatBackground.fromKey(p.getString(CHAT_BACKGROUND, null))
         backgroundDim = p.getInt(CHAT_BACKGROUND_DIM, 30).coerceIn(0, 80)
         backgroundImagePath = p.getString(CHAT_BACKGROUND_IMAGE, null)
+        predictiveBackStyle = PredictiveBackStyle.fromKey(p.getString(PredictiveBackStyle.PREF_KEY, null))
         animationLevel = AnimationLevel.fromKey(p.getString(ANIMATION_LEVEL, null))
         val ctx = appContext
         val res = ctx?.resources

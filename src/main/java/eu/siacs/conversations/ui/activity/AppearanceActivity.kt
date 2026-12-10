@@ -37,6 +37,7 @@ import eu.siacs.conversations.ui.AppearanceState
 import eu.siacs.conversations.ui.ImpulseExpressiveTheme
 import eu.siacs.conversations.ui.QuickReactionDialogFragment
 import eu.siacs.conversations.ui.ScreenPredictiveBack
+import eu.siacs.conversations.ui.PredictiveBackStyle
 import eu.siacs.conversations.ui.util.SettingsUtils
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +77,7 @@ class AppearanceActivity : ActionBarActivity() {
                 ScreenPredictiveBack(
                     current = page,
                     previous = if (page == AppearancePage.BUBBLES || page == AppearancePage.LAB) AppearancePage.MAIN else null,
+                    style = PredictiveBackStyle.fromKey(settings.predictiveBack.value),
                     onBack = { page = it },
                 ) { shownPage ->
                 Scaffold(

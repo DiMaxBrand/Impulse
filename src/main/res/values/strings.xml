@@ -1901,4 +1901,6 @@
     <string name="reminder_schedule_failed">Could not schedule the reminder. Your draft is still here.</string>
     <string name="scheduled_reminder">Reminder</string>
     <string name="schedule_message">Schedule message</string>
+    <string name="predictive_back_style_title">Predictive back style</string>
+    <string name="predictive_back_squircle">Squircle</string>
 </resources>

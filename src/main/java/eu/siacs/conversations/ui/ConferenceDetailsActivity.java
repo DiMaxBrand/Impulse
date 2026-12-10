@@ -109,9 +109,16 @@ public class ConferenceDetailsActivity extends XmppActivity
             };
 
     public static void open(final Activity activity, final Conversation conversation) {
+        open(activity, conversation, null);
+    }
+
+    public static void open(
+            final Activity activity, final Conversation conversation,
+            final android.graphics.RectF avatarBounds) {
         Intent intent = new Intent(activity, ConferenceDetailsActivity.class);
         intent.setAction(ConferenceDetailsActivity.ACTION_VIEW_MUC);
         intent.putExtra("uuid", conversation.getUuid());
+        intent.putExtra("profile_back_avatar", avatarBounds);
         activity.startActivity(intent);
     }
 
@@ -404,6 +411,7 @@ public class ConferenceDetailsActivity extends XmppActivity
             final MucOptions mucOptions = mConversation.getMucOptions();
             this.binding.mucEditor.setVisibility(View.VISIBLE);
             closeTopicEditor.setEnabled(true);
+            roomDetailsHost.updateEditorVisibility(true);
             this.binding.mucDisplay.setVisibility(View.GONE);
             this.binding.editMucNameButton.setImageResource(R.drawable.ic_cancel_24dp);
             this.binding.editMucNameButton.setContentDescription(getString(R.string.cancel));
@@ -445,6 +453,7 @@ public class ConferenceDetailsActivity extends XmppActivity
 
     private void hideEditor() {
         closeTopicEditor.setEnabled(false);
+        roomDetailsHost.updateEditorVisibility(false);
         this.binding.mucEditor.setVisibility(View.GONE);
         this.binding.mucDisplay.setVisibility(View.VISIBLE);
         this.binding.editMucNameButton.setImageResource(R.drawable.ic_edit_24dp);

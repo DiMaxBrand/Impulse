@@ -16,6 +16,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
 
 internal class RoomDetailsHost {
+    private var editing by mutableStateOf(false)
+
+    fun updateEditorVisibility(value: Boolean) { editing = value }
+
     private var room by mutableStateOf<Room?>(null)
 
     private data class Room(val name: String, val type: String, val avatarKey: String?)
@@ -28,7 +32,8 @@ internal class RoomDetailsHost {
         view.setContent {
             ImpulseExpressiveTheme {
                 val current = room
-                ProfileDetailsLayout(current?.name, current?.avatarKey, avatar, onAvatar, onBack) { titleAlpha ->
+                ProfileDetailsLayout(current?.name, current?.avatarKey, avatar, onAvatar, onBack,
+                    allowPredictive = !editing) { titleAlpha ->
                     if (current != null) {
                         Column(Modifier.fillMaxWidth()) {
                             RoomDetailsHeading(current.name, current.type, titleAlpha)

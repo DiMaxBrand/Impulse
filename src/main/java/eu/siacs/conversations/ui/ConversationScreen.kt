@@ -1528,8 +1528,10 @@ internal fun ExpressiveDropdownMenu(
         content = {
             PredictiveBackHandler(enabled = expanded) { backEvents ->
                 try {
+                    var previousProgress = 0f
                     backEvents.collect { event ->
-                        val p = event.progress.coerceIn(0f, 1f)
+                        val p = smoothBackProgress(previousProgress, event.progress.coerceIn(0f, 1f))
+                        previousProgress = p
                         val eased = p * p * (3f - 2f * p)
                         val rubber = 0.035f * 4f * p * (1f - p)
                         collapse.snapTo((0.90f * eased + rubber).coerceAtMost(0.93f))
