@@ -153,6 +153,8 @@ internal fun ProfileDetailsLayout(
     var backVertical by remember { mutableFloatStateOf(0f) }
     var backScroll by remember { mutableFloatStateOf(0f) }
     val backStyle = AppearanceState.predictiveBackStyle
+    val backWindowShape = rememberBackWindowShape()
+    var backCommit by remember { mutableFloatStateOf(0f) }
 
     PredictiveBackHandler(
         enabled = allowPredictive && target != null && window != null &&
@@ -176,9 +178,9 @@ internal fun ProfileDetailsLayout(
                 backVertical = event.touchY - originY
             }
             if (backActive) {
-                val releasedAt = backProgress
-                animate(0f, 1f, animationSpec = spring(dampingRatio = 1f, stiffness = 700f)) { value, _ ->
-                    backProgress = releasedAt + (1f - releasedAt) * value
+                finishBackPageMotion(backStyle, backProgress) { gesture, finish ->
+                    backProgress = gesture
+                    backCommit = finish
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     activity?.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
@@ -197,6 +199,7 @@ internal fun ProfileDetailsLayout(
                 backActive = false
                 backProgress = 0f
                 backVertical = 0f
+                backCommit = 0f
                 window?.setBackgroundDrawable(oldBackground)
                 activity?.setTranslucent(false)
             }
@@ -298,7 +301,8 @@ internal fun ProfileDetailsLayout(
         val initial = if (backActive) backScroll else s
         val inCamera = metrics.hasCamera && initial > metrics.toCircle
         val threshold = if (inCamera) 0.15f else 0f
-        val release = ((backProgress - threshold) / (1f - threshold)).coerceIn(0f, 1f)
+        val avatarProgress = backProgress + (1f - backProgress) * backCommit
+        val release = ((avatarProgress - threshold) / (1f - threshold)).coerceIn(0f, 1f)
         val form = (release / 0.55f).coerceIn(0f, 1f)
         val easedForm = form * form * (3f - 2f * form)
         val avatarScroll = if (backActive) initial + (metrics.toCircle - initial) * easedForm else s
@@ -307,8 +311,11 @@ internal fun ProfileDetailsLayout(
             (initial - metrics.toCircle).coerceAtMost(with(density) { 84.dp.toPx() }) * easedForm
         } else 0f
 
+        if (backActive && backStyle == PredictiveBackStyle.DEFAULT) {
+            AospBackScrim { backCommit }
+        }
         val detailsLayer = Modifier.fillMaxSize().graphicsLayer {
-            if (backActive) applyBackPageMotion(backStyle, backProgress, backDirection, backVertical)
+            if (backActive) applyBackPageMotion(backStyle, backProgress, backDirection, backVertical, backCommit, backWindowShape)
         }
         Box(detailsLayer) {
             Box(Modifier.fillMaxSize().layerBackdrop(backdrop).background(MaterialTheme.colorScheme.surface)) {

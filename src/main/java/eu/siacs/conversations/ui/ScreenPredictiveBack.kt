@@ -2,7 +2,9 @@ package eu.siacs.conversations.ui
 
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -12,6 +14,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Outline
@@ -60,26 +64,97 @@ internal fun smoothBackProgress(current: Float, target: Float): Float {
     return current + if (abs(delta) < 0.02f) delta * 0.78f else delta
 }
 
+// Motion geometry adapted from AOSP WindowManager Shell's DefaultCrossActivityBackAnimation
+// and CrossActivityBackAnimation (Copyright 2024 The Android Open Source Project, Apache-2.0).
+private val AospGesture = android.view.animation.PathInterpolator(0.1f, 0.1f, 0f, 1f)
+private val AospCommit = android.view.animation.PathInterpolator(android.graphics.Path().apply {
+    moveTo(0f, 0f)
+    cubicTo(0.05f, 0f, 0.133333f, 0.06f, 0.166666f, 0.4f)
+    cubicTo(0.208333f, 0.82f, 0.25f, 1f, 1f, 1f)
+})
+private val AospAnimator = android.view.animation.AccelerateDecelerateInterpolator()
+
+@Composable
+internal fun rememberBackWindowShape(): Shape {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val radius = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+        val insets = view.rootWindowInsets
+        listOf(
+            android.view.RoundedCorner.POSITION_TOP_LEFT, android.view.RoundedCorner.POSITION_TOP_RIGHT,
+            android.view.RoundedCorner.POSITION_BOTTOM_LEFT, android.view.RoundedCorner.POSITION_BOTTOM_RIGHT,
+        ).mapNotNull { insets?.getRoundedCorner(it)?.radius }.filter { it > 0 }.minOrNull()
+    } else null
+    return remember(radius, density) {
+        radius?.let { RoundedCornerShape(with(density) { it.toDp() }) } ?: DefaultBackShape
+    }
+}
+
+internal suspend fun finishBackPageMotion(
+    style: PredictiveBackStyle,
+    releasedAt: Float,
+    update: (gestureProgress: Float, commitProgress: Float) -> Unit,
+) {
+    if (style == PredictiveBackStyle.DEFAULT) {
+        animate(0f, 1f, animationSpec = tween(450, easing = LinearEasing)) { value, _ ->
+            update(releasedAt, AospAnimator.getInterpolation(value))
+        }
+    } else {
+        animate(releasedAt, 1f, animationSpec = spring(dampingRatio = 1f, stiffness = 700f)) { value, _ ->
+            update(value, 0f)
+        }
+    }
+}
+
 internal fun GraphicsLayerScope.applyBackPageMotion(
     style: PredictiveBackStyle,
     progress: Float,
     direction: Float,
     vertical: Float,
+    commit: Float,
+    windowShape: Shape,
+    entering: Boolean = false,
 ) {
     val amount = progress.coerceIn(0f, 1f)
-    val squircle = style == PredictiveBackStyle.SQUIRCLE
-    clip = true
-    shape = if (squircle) SquircleBackShape else DefaultBackShape
-    scaleX = 1f - (if (squircle) 0.20f else 0.12f) * amount
-    scaleY = scaleX
-    if (squircle) {
-        transformOrigin = TransformOrigin(if (direction > 0f) 0f else 1f, 0.5f)
-        translationX = direction * size.width * amount
-    } else {
-        translationX = direction * 30.dp.toPx() * amount
-        translationY = (vertical * 0.17f).coerceIn(-32.dp.toPx(), 32.dp.toPx()) * amount
-        alpha = 1f - ((amount - 0.82f) / 0.18f).coerceIn(0f, 1f)
+    if (style == PredictiveBackStyle.SQUIRCLE) {
+        if (entering) {
+            scaleX = 0.8f + 0.2f * amount
+        } else {
+            clip = true
+            shape = SquircleBackShape
+            scaleX = 1f - 0.20f * amount
+            transformOrigin = TransformOrigin(if (direction > 0f) 0f else 1f, 0.5f)
+            translationX = direction * size.width * amount
+        }
+        scaleY = scaleX
+        return
     }
+
+    clip = true
+    shape = windowShape
+    val gesture = AospGesture.getInterpolation(amount)
+    val movement = AospCommit.getInterpolation(commit)
+    val margin = 8.dp.toPx()
+    val enteringOffset = 96.dp.toPx()
+    val closingShift = if (direction > 0f) (size.width * 0.05f - margin) * gesture else 0f
+    val verticalRatio = (abs(vertical) / (size.height * 0.5f).coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val verticalShift = (size.height * 0.05f * gesture - margin).coerceAtLeast(0f) *
+        (verticalRatio * (2f - verticalRatio)) * kotlin.math.sign(vertical)
+    val exitShift = closingShift + size.width * 0.05f * gesture + enteringOffset
+    scaleX = 1f - 0.10f * gesture * (1f - movement)
+    scaleY = scaleX
+    translationX = if (entering) -enteringOffset * (1f - movement)
+        else closingShift + (exitShift - closingShift) * movement
+    translationY = verticalShift * (1f - movement)
+    alpha = if (entering) 1f else (1f - commit * 5f).coerceAtLeast(0f)
+}
+
+@Composable
+internal fun AospBackScrim(commit: () -> Float) {
+    val maxOpacity = if (androidx.compose.foundation.isSystemInDarkTheme()) 0.8f else 0.2f
+    Box(Modifier.fillMaxSize().drawBehind {
+        drawRect(Color.Black, alpha = maxOpacity * (1f - commit()))
+    })
 }
 
 /** Default transition for routes with a real previous screen inside the same window. */
@@ -95,6 +170,7 @@ internal fun <Page : Enum<Page>> ScreenPredictiveBack(
     var active by remember(current) { mutableStateOf(false) }
     var progress by remember(current) { mutableFloatStateOf(0f) }
     var vertical by remember(current) { mutableFloatStateOf(0f) }
+    var commit by remember(current) { mutableFloatStateOf(0f) }
     var direction by remember(current) { mutableFloatStateOf(1f) }
 
     PredictiveBackHandler(enabled = previous != null) { events ->
@@ -112,9 +188,9 @@ internal fun <Page : Enum<Page>> ScreenPredictiveBack(
                 vertical = event.touchY - originY
             }
             if (active) {
-                val releasedAt = progress
-                animate(0f, 1f, animationSpec = spring(dampingRatio = 1f, stiffness = 700f)) { fraction, _ ->
-                    progress = releasedAt + (1f - releasedAt) * fraction
+                finishBackPageMotion(style, progress) { gesture, finish ->
+                    progress = gesture
+                    commit = finish
                 }
             }
             onBack(destination)
@@ -128,26 +204,28 @@ internal fun <Page : Enum<Page>> ScreenPredictiveBack(
                     active = false
                     progress = 0f
                     vertical = 0f
+                    commit = 0f
                 }
             }
         }
     }
 
     val surface = MaterialTheme.colorScheme.surface
-    val squircle = style == PredictiveBackStyle.SQUIRCLE
+    val windowShape = rememberBackWindowShape()
     val pages = if (active && previous != null) listOf(previous, current) else listOf(current)
     Box(Modifier.fillMaxSize()) {
         for (page in pages) {
+            if (active && page == current && style == PredictiveBackStyle.DEFAULT) {
+                AospBackScrim { commit }
+            }
             key(page) {
                 saved.SaveableStateProvider(page.name) {
                     val outgoing = active && page == current
                     Box(
                         Modifier.fillMaxSize().graphicsLayer {
-                            if (outgoing) {
-                                applyBackPageMotion(style, progress, direction, vertical)
-                            } else if (active && squircle) {
-                                scaleX = 0.8f + 0.2f * progress.coerceIn(0f, 1f)
-                                scaleY = scaleX
+                            if (active) {
+                                applyBackPageMotion(style, progress, direction, vertical, commit, windowShape,
+                                    entering = !outgoing)
                             }
                         }.then(if (active) Modifier.background(surface) else Modifier),
                     ) { content(page) }
