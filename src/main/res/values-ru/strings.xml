@@ -1968,4 +1968,5 @@
     <string name="reminder_time_past">Выберите время в будущем.</string>
     <string name="reminder_schedule_failed">Не удалось запланировать напоминание. Черновик сохранён.</string>
     <string name="scheduled_reminder">Напоминание</string>
+    <string name="schedule_message">Запланировать сообщение</string>
 </resources>

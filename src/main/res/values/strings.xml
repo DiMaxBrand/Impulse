@@ -1900,4 +1900,5 @@
     <string name="reminder_time_past">Choose a time in the future.</string>
     <string name="reminder_schedule_failed">Could not schedule the reminder. Your draft is still here.</string>
     <string name="scheduled_reminder">Reminder</string>
+    <string name="schedule_message">Schedule message</string>
 </resources>

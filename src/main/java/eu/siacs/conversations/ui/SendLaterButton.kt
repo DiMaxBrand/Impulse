@@ -34,10 +34,13 @@ import java.time.ZoneOffset
 @Composable
 internal fun SendLaterGesture(
     identity: String,
+    selfChat: Boolean,
     onSchedule: suspend (Long) -> Boolean,
     content: @Composable (Modifier, Float) -> Unit,
+    onPickerOpen: () -> Unit = {},
 ) {
-    val schedule = stringResource(R.string.schedule_reminder)
+    val label = if (selfChat) R.string.schedule_reminder else R.string.schedule_message
+    val schedule = stringResource(label)
     val haptics = LocalHapticFeedback.current
     val keyboard = LocalSoftwareKeyboardController.current
     var dragging by remember(identity) { mutableStateOf(false) }
@@ -125,14 +128,17 @@ internal fun SendLaterGesture(
         }
     }
     if (pickerOpen) {
-        LaunchedEffect(Unit) { keyboard?.hide() }
-        ScheduleReminderSheet(onDismiss = { pickerOpen = false }, onSchedule = onSchedule)
+        LaunchedEffect(Unit) {
+            keyboard?.hide()
+            onPickerOpen()
+        }
+        ScheduleReminderSheet(label, onDismiss = { pickerOpen = false }, onSchedule = onSchedule)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ScheduleReminderSheet(onDismiss: () -> Unit, onSchedule: suspend (Long) -> Boolean) {
+private fun ScheduleReminderSheet(label: Int, onDismiss: () -> Unit, onSchedule: suspend (Long) -> Boolean) {
     val now = remember { java.time.ZonedDateTime.now().plusMinutes(5) }
     val date = rememberDatePickerState(
         initialSelectedDateMillis = now.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
@@ -150,7 +156,7 @@ private fun ScheduleReminderSheet(onDismiss: () -> Unit, onSchedule: suspend (Lo
                 .padding(horizontal = 16.dp).padding(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(stringResource(R.string.schedule_reminder), style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(label), style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(12.dp))
             if (choosingTime) {
                 TimeInput(time)
@@ -189,7 +195,7 @@ private fun ScheduleReminderSheet(onDismiss: () -> Unit, onSchedule: suspend (Lo
                             }
                         }
                     },
-                ) { Text(stringResource(if (choosingTime) R.string.schedule_reminder else R.string.next)) }
+                ) { Text(stringResource(if (choosingTime) label else R.string.next)) }
             }
         }
     }

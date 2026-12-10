@@ -865,6 +865,72 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         }
     }
 
+    override suspend fun onScheduleMessage(at: Long, voice: Boolean): Boolean {
+        val target = conversation ?: return false
+        val ctx = context ?: return false
+        val draft = state.getInput()
+        val staged = state.attachments.toList()
+        val worker = eu.siacs.conversations.worker.ScheduledReminderWorker.Companion
+        if (target.nextEncryption == Message.ENCRYPTION_AXOLOTL &&
+            trustKeysIfNeeded(target) {}
+        ) return false
+        if (!voice) {
+            val saved = worker.enqueue(ctx.applicationContext, target, draft.trim(), at, staged)
+            if (saved && conversation === target) {
+                state.attachments.removeAll(staged.toSet())
+                if (state.getInput() == draft) {
+                    state.setInput("")
+                    onInputChanged("")
+                }
+            }
+            return saved
+        }
+
+        if (sendingVoiceDraft || state.recordingDiscarding.value) return false
+        val duration = VoiceRecordingPolicy.activeDuration(recordingStartMs,
+            android.os.SystemClock.elapsedRealtime(), totalPausedMs, pauseStartMs)
+        if (!VoiceRecordingPolicy.canSend(duration)) return false
+        stopRecordingPreview()
+        pauseActiveRecording()
+        val segments = recordingSegments.toList()
+        if (segments.isEmpty()) return false
+        val preferences = voiceDraftPreferences()
+        val draftId = target.getUuid()
+        val savedDraft = preferences.getString(draftId, null)
+        val opus = eu.siacs.conversations.Config.USE_OPUS_VOICE_MESSAGES &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val output = eu.siacs.conversations.persistance.FileBackend.Cache(ctx).recording(
+            if (opus) MediaRecorder.OutputFormat.OGG else MediaRecorder.OutputFormat.MPEG_4,
+        )
+        sendingVoiceDraft = true
+        return try {
+            val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                VoiceDraftAudio.join(segments, output, opus)
+            }
+            val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+            val attachments = Attachment.of(ctx, uri, Attachment.Type.RECORDING)
+            val saved = attachments.isNotEmpty() &&
+                worker.enqueue(ctx.applicationContext, target, "", at, attachments)
+            if (saved && preferences.getString(draftId, null) == savedDraft) {
+                preferences.edit().remove(draftId).commit()
+                segments.forEach { it.delete() }
+                if (conversation === target) {
+                    recordingSegments.clear()
+                    state.recordingState.value = RecordingUiState.Idle
+                    clearActivityStatus()
+                }
+            }
+            saved
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        } finally {
+            output.delete()
+            sendingVoiceDraft = false
+        }
+    }
+
     override fun onSendTextMessage(body: String) {
         val c = conversation ?: return
         if (body.isBlank()) return
@@ -1429,32 +1495,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     private fun trustKeysIfNeeded(conversation: Conversation, action: () -> Unit): Boolean {
         val axolotlService = conversation.getAccount().axolotlService
         val targets = axolotlService.getCryptoTargets(conversation)
-        val hasUnaccepted = !conversation.acceptedCryptoTargets.containsAll(targets)
-        val hasUndecidedOwn =
-            axolotlService
-                .getKeysWithTrust(
-                    eu.siacs.conversations.crypto.axolotl.FingerprintStatus
-                        .createActiveUndecided()
-                )
-                .isNotEmpty()
-        val hasUndecidedContacts =
-            axolotlService
-                .getKeysWithTrust(
-                    eu.siacs.conversations.crypto.axolotl.FingerprintStatus
-                        .createActiveUndecided(),
-                    targets,
-                )
-                .isNotEmpty()
-        val hasPendingKeys = axolotlService.findDevicesWithoutSession(conversation).isNotEmpty()
-        val hasNoTrustedKeys = axolotlService.anyTargetHasNoTrustedKeys(targets)
-        val downloadInProgress = axolotlService.hasPendingKeyFetches(targets)
-        return if (hasUndecidedOwn ||
-            hasUndecidedContacts ||
-            hasPendingKeys ||
-            hasNoTrustedKeys ||
-            hasUnaccepted ||
-            downloadInProgress
-        ) {
+        return if (eu.siacs.conversations.worker.ScheduledReminderWorker.needsKeyTrust(conversation)) {
             axolotlService.createSessionsIfNeeded(conversation)
             pendingTrustAction = action
             val intent = Intent(requireActivity(), TrustKeysActivity::class.java)

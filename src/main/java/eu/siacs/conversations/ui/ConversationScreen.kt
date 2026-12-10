@@ -328,6 +328,8 @@ interface ConversationScreenListener {
 
     fun onSendTextMessage(body: String)
 
+    suspend fun onScheduleMessage(at: Long, voice: Boolean = false): Boolean = false
+
     fun onAttachImage()
 
     fun onTakePhoto()
@@ -8460,6 +8462,7 @@ private fun openUrl(context: android.content.Context, url: String) {
 private fun RecordingBar(state: ConversationScreenState, recording: RecordingUiState.Active,
     listener: ConversationScreenListener) {
     val available = !state.recordingDiscarding.value
+    val conversation = state.conversation.value
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp).height(48.dp),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = listener::onCancelRecording, enabled = available) {
@@ -8472,9 +8475,25 @@ private fun RecordingBar(state: ConversationScreenState, recording: RecordingUiS
                 stringResource(if (recording.paused) R.string.recording_resume else R.string.recording_pause))
         }
         // Keep the expressive send appearance active; early taps remain ignored in the handler.
-        FilledIconButton(onClick = { if (available) listener.onSendRecording() },
-            shape = RoundedCornerShape(16.dp), modifier = Modifier.size(48.dp)) {
-            Icon(painterResource(R.drawable.ic_send_24dp), stringResource(R.string.send_message))
+        val send: @Composable (Modifier, Float) -> Unit = { gesture, alpha ->
+            FilledIconButton(onClick = { if (available) listener.onSendRecording() },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.size(48.dp).then(gesture).graphicsLayer { this.alpha = alpha }) {
+                Icon(painterResource(R.drawable.ic_send_24dp), stringResource(R.string.send_message))
+            }
+        }
+        if (available && conversation?.getMode() == Conversational.MODE_SINGLE &&
+            conversation.nextEncryption != Message.ENCRYPTION_PGP
+        ) {
+            SendLaterGesture(
+                identity = conversation.getUuid(),
+                selfChat = conversation.withSelf(),
+                onSchedule = { at -> listener.onScheduleMessage(at, voice = true) },
+                content = send,
+                onPickerOpen = { if (!recording.paused) listener.onPauseRecording() },
+            )
+        } else {
+            send(Modifier, 1f)
         }
     }
 }
@@ -8687,8 +8706,8 @@ private fun InputBar(state: ConversationScreenState, listener: ConversationScree
                     label = "sendCorner",
                 )
             val showMic = !hasText && !correcting && !hasAttachments
-            val canScheduleReminder = hasText && !correcting && !hasAttachments &&
-                state.replyingTo.value == null && conversation?.getContact()?.isSelf == true &&
+            val canScheduleReminder = (hasText || hasAttachments) && !correcting &&
+                state.replyingTo.value == null && conversation?.getMode() == Conversational.MODE_SINGLE &&
                 conversation.nextEncryption != Message.ENCRYPTION_PGP
             val sendButton: @Composable (Modifier, Float) -> Unit = { gesture, buttonAlpha ->
             FilledIconButton(
@@ -8807,16 +8826,8 @@ private fun InputBar(state: ConversationScreenState, listener: ConversationScree
             if (canScheduleReminder && conversation != null) {
                 SendLaterGesture(
                     identity = conversation.getUuid(),
-                    onSchedule = { at ->
-                        val saved = eu.siacs.conversations.worker.ScheduledReminderWorker.enqueue(
-                            context.applicationContext, conversation.getUuid(), text.trim(), at,
-                        )
-                        if (saved && state.conversation.value === conversation && state.inputText.value == text) {
-                            state.setInput("")
-                            listener.onInputChanged("")
-                        }
-                        saved
-                    },
+                    selfChat = conversation.withSelf(),
+                    onSchedule = { at -> listener.onScheduleMessage(at) },
                     content = sendButton,
                 )
             } else {
