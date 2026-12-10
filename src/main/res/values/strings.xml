@@ -1896,4 +1896,8 @@
     <string name="update_transition_wait">Wait for %1$s</string>
     <string name="update_transition_wait_detail">Wait until a newer %1$s release is available.</string>
     <string name="update_transition_progress">%1$s → %2$s (gradual)</string>
+    <string name="schedule_reminder">Schedule reminder</string>
+    <string name="reminder_time_past">Choose a time in the future.</string>
+    <string name="reminder_schedule_failed">Could not schedule the reminder. Your draft is still here.</string>
+    <string name="scheduled_reminder">Reminder</string>
 </resources>

@@ -514,6 +514,23 @@ public class NotificationService {
         }
     }
 
+    public void showScheduledReminder(final String conversationUuid, final String messageUuid) {
+        final String channelId = "scheduled_reminders";
+        final String title = mXmppConnectionService.getString(R.string.scheduled_reminder);
+        final var manager = mXmppConnectionService.getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(
+                new NotificationChannel(channelId, title, NotificationManager.IMPORTANCE_DEFAULT));
+        final Notification notification =
+                new Builder(mXmppConnectionService, channelId)
+                        .setSmallIcon(R.drawable.ic_schedule_24dp)
+                        .setContentTitle(title)
+                        .setAutoCancel(true)
+                        .setOnlyAlertOnce(true)
+                        .setContentIntent(createContentIntent(conversationUuid, null, messageUuid))
+                        .build();
+        notify(messageUuid, 0, notification);
+    }
+
     public void pushFailedDelivery(final Message message) {
         final Conversation conversation = (Conversation) message.getConversation();
         if (this.mIsInForeground

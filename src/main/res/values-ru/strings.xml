@@ -1964,4 +1964,8 @@
     <string name="welcome_glass_body">Выберите «Жидкое стекло» в разделе «Внешний вид» для более живого интерфейса с плавными многослойными элементами.</string>
     <string name="welcome_skip">Пропустить</string>
     <string name="welcome_get_started">Настроить связь</string>
+    <string name="schedule_reminder">Запланировать напоминание</string>
+    <string name="reminder_time_past">Выберите время в будущем.</string>
+    <string name="reminder_schedule_failed">Не удалось запланировать напоминание. Черновик сохранён.</string>
+    <string name="scheduled_reminder">Напоминание</string>
 </resources>

@@ -8687,6 +8687,10 @@ private fun InputBar(state: ConversationScreenState, listener: ConversationScree
                     label = "sendCorner",
                 )
             val showMic = !hasText && !correcting && !hasAttachments
+            val canScheduleReminder = hasText && !correcting && !hasAttachments &&
+                state.replyingTo.value == null && conversation?.getContact()?.isSelf == true &&
+                conversation.nextEncryption != Message.ENCRYPTION_PGP
+            val sendButton: @Composable (Modifier, Float) -> Unit = { gesture, buttonAlpha ->
             FilledIconButton(
                 onClick = {
                     when {
@@ -8706,7 +8710,7 @@ private fun InputBar(state: ConversationScreenState, listener: ConversationScree
                             if (showMic) MaterialTheme.colorScheme.onSecondaryContainer
                             else MaterialTheme.colorScheme.onPrimary,
                     ),
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(48.dp).then(gesture).graphicsLayer { alpha = buttonAlpha },
             ) {
                 // Always the plain round send icon, even when the conversation is encrypted —
                 // OMEMO still applies to the message, only the icon no longer changes for it.
@@ -8798,6 +8802,25 @@ private fun InputBar(state: ConversationScreenState, listener: ConversationScree
                             },
                     )
                 }
+            }
+            }
+            if (canScheduleReminder && conversation != null) {
+                SendLaterGesture(
+                    identity = conversation.getUuid(),
+                    onSchedule = { at ->
+                        val saved = eu.siacs.conversations.worker.ScheduledReminderWorker.enqueue(
+                            context.applicationContext, conversation.getUuid(), text.trim(), at,
+                        )
+                        if (saved && state.conversation.value === conversation && state.inputText.value == text) {
+                            state.setInput("")
+                            listener.onInputChanged("")
+                        }
+                        saved
+                    },
+                    content = sendButton,
+                )
+            } else {
+                sendButton(Modifier, 1f)
             }
         }
         } // end else (not recording)
