@@ -1142,10 +1142,16 @@ private fun ConversationItem(
                                     modifier = Modifier.size(18.dp).padding(end = 5.dp),
                                 )
                             } else {
-                                val textColor = LocalContentColor.current.toArgb()
-                                val preview = UIHelper.getMessagePreview(context, message, textColor)
+                                val foreground = LocalContentColor.current
+                                val preview = UIHelper.getMessagePreview(context, message, foreground.toArgb())
+                                val previewText = remember(preview.first.toString(), foreground) {
+                                    android.text.SpannableStringBuilder(preview.first.toString()).apply {
+                                        applyExtendedMessageFormatting(this, foreground)
+                                        removeRenderedChatStyleMarkers(this)
+                                    }.toString()
+                                }
                                 Text(
-                                    text = UIHelper.shorten(preview.first).toString(),
+                                    text = UIHelper.shorten(previewText).toString(),
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         fontWeight = if (!isRead) FontWeight.Bold else FontWeight.Normal,
                                         fontStyle = if (preview.second) FontStyle.Italic else FontStyle.Normal,
