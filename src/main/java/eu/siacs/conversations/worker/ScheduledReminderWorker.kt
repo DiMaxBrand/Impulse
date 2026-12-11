@@ -201,7 +201,7 @@ class ScheduledReminderWorker(context: Context, parameters: WorkerParameters) :
                         } catch (_: org.json.JSONException) {
                             null
                         }
-                    }.sortedBy { it.sendAt }
+                    }.sortedByDescending { it.sendAt }
                 }.flowOn(Dispatchers.IO)
 
         internal suspend fun edit(context: Context, item: PendingScheduledMessage, body: String): Boolean =
