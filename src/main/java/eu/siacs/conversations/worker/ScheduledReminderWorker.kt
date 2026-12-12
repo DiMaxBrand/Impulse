@@ -91,7 +91,9 @@ class ScheduledReminderWorker(context: Context, parameters: WorkerParameters) :
                 if (!xmpp.restoredFromDatabaseLatch.await(15, TimeUnit.SECONDS)) return@withContext Result.retry()
                 val conversation = xmpp.findConversationByUuidReliable(conversationId)
                     ?: return@withContext Result.failure()
-                if (conversation.getMode() != Conversational.MODE_SINGLE) return@withContext Result.failure()
+                if (conversation.getMode() == Conversational.MODE_MULTI &&
+                    (!conversation.mucOptions.online() || !conversation.mucOptions.participating())
+                ) return@withContext Result.retry()
                 val encryption = conversation.nextEncryption
                 if (encryption == Message.ENCRYPTION_PGP ||
                     (payload.optBoolean("encrypted") && encryption != Message.ENCRYPTION_AXOLOTL)
@@ -145,6 +147,11 @@ class ScheduledReminderWorker(context: Context, parameters: WorkerParameters) :
     }
 
     companion object {
+        internal fun canSchedule(conversation: Conversation): Boolean =
+            conversation.nextEncryption != Message.ENCRYPTION_PGP &&
+                (conversation.getMode() == Conversational.MODE_SINGLE ||
+                    (conversation.getNextCounterpart() == null && conversation.mucOptions.participating()))
+
         private const val CONVERSATION = "conversation"
         private const val BODY = "body"
 
@@ -266,7 +273,7 @@ class ScheduledReminderWorker(context: Context, parameters: WorkerParameters) :
             at: Long,
             attachments: List<Attachment> = emptyList(),
         ): Boolean = withContext(Dispatchers.IO) {
-            if (body.isBlank() && attachments.isEmpty()) return@withContext false
+            if (!canSchedule(conversation) || (body.isBlank() && attachments.isEmpty())) return@withContext false
             val payloadId = UUID.randomUUID().toString()
             val directory = payloadDirectory(context, payloadId)
             var enqueued = false

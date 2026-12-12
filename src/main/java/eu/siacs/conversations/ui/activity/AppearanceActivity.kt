@@ -4,7 +4,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,9 +63,6 @@ class AppearanceActivity : ActionBarActivity() {
                 val glassOn = eu.siacs.conversations.ui.LiquidGlass.supported &&
                     settings.interfaceStyle.value == eu.siacs.conversations.ui.InterfaceStyle.GLASS.key
                 var playgroundOrigin by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-                BackHandler(enabled = page == AppearancePage.PLAYGROUND) {
-                    page = AppearancePage.LAB
-                }
                 val pickImage = rememberLauncherForActivityResult(
                     ActivityResultContracts.GetContent()) { uri -> if (uri != null) importBackground(settings, uri) }
                 eu.siacs.conversations.ui.glass.GlassSkinHost(
@@ -76,7 +72,11 @@ class AppearanceActivity : ActionBarActivity() {
                 ) {
                 ScreenPredictiveBack(
                     current = page,
-                    previous = if (page == AppearancePage.BUBBLES || page == AppearancePage.LAB) AppearancePage.MAIN else null,
+                    previous = when (page) {
+                        AppearancePage.BUBBLES, AppearancePage.LAB -> AppearancePage.MAIN
+                        AppearancePage.PLAYGROUND -> AppearancePage.LAB
+                        AppearancePage.MAIN -> null
+                    },
                     style = PredictiveBackStyle.fromKey(settings.predictiveBack.value),
                     onBack = { page = it },
                 ) { shownPage ->

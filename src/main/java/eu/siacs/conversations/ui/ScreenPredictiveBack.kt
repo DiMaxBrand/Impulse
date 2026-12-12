@@ -234,3 +234,56 @@ internal fun <Page : Enum<Page>> ScreenPredictiveBack(
         }
     }
 }
+
+/** Drives an in-place screen whose previous state cannot be composed concurrently. */
+@Composable
+internal fun rememberPredictiveBackMotion(
+    enabled: Boolean,
+    route: Any,
+    style: PredictiveBackStyle,
+    onBack: () -> Unit,
+): Modifier {
+    var active by remember(route) { mutableStateOf(false) }
+    var progress by remember(route) { mutableFloatStateOf(0f) }
+    var commit by remember(route) { mutableFloatStateOf(0f) }
+    var direction by remember(route) { mutableFloatStateOf(1f) }
+    var vertical by remember(route) { mutableFloatStateOf(0f) }
+    val shape = rememberBackWindowShape()
+    val performBack by rememberUpdatedState(onBack)
+
+    PredictiveBackHandler(enabled = enabled) { events ->
+        var originY = 0f
+        try {
+            events.collect { event ->
+                if (!active) {
+                    active = true
+                    originY = event.touchY
+                    direction = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                }
+                progress = smoothBackProgress(progress, event.progress)
+                vertical = event.touchY - originY
+            }
+            if (active) {
+                finishBackPageMotion(style, progress) { gesture, finish ->
+                    progress = gesture
+                    commit = finish
+                }
+            }
+            performBack()
+        } catch (_: CancellationException) {
+            if (active) {
+                animate(progress, 0f, animationSpec = spring(dampingRatio = 1f, stiffness = 650f)) { value, _ ->
+                    progress = value
+                }
+            }
+        } finally {
+            active = false
+            progress = 0f
+            commit = 0f
+            vertical = 0f
+        }
+    }
+    return Modifier.graphicsLayer {
+        if (active) applyBackPageMotion(style, progress, direction, vertical, commit, shape)
+    }
+}

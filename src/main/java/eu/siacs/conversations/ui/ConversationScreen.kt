@@ -8526,8 +8526,8 @@ private fun RecordingBar(state: ConversationScreenState, recording: RecordingUiS
                 Icon(painterResource(R.drawable.ic_send_24dp), stringResource(R.string.send_message))
             }
         }
-        if (available && conversation?.getMode() == Conversational.MODE_SINGLE &&
-            conversation.nextEncryption != Message.ENCRYPTION_PGP
+        if (available && conversation != null &&
+            eu.siacs.conversations.worker.ScheduledReminderWorker.canSchedule(conversation)
         ) {
             SendLaterGesture(
                 identity = conversation.getUuid(),
@@ -8752,8 +8752,8 @@ private fun InputBar(state: ConversationScreenState, listener: ConversationScree
                 )
             val showMic = !hasText && !correcting && !hasAttachments
             val canScheduleReminder = (hasText || hasAttachments) && !correcting &&
-                state.replyingTo.value == null && conversation?.getMode() == Conversational.MODE_SINGLE &&
-                conversation.nextEncryption != Message.ENCRYPTION_PGP
+                state.replyingTo.value == null && conversation != null &&
+                eu.siacs.conversations.worker.ScheduledReminderWorker.canSchedule(conversation)
             val sendButton: @Composable (Modifier, Float) -> Unit = { gesture, buttonAlpha ->
             FilledIconButton(
                 onClick = {

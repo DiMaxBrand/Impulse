@@ -355,26 +355,46 @@ private fun ComposerRow(
             paused = lastRecording?.paused == true,
             onClick = { listener.onPauseRecording() },
         )
-        SendBubble(
-            backdrop = backdrop,
-            iconRes = when {
-                isRecording -> R.drawable.ic_send_24dp
-                showMic -> R.drawable.ic_mic_24dp
-                correcting -> R.drawable.ic_done_24dp
-                else -> R.drawable.ic_send_24dp
-            },
-            isSend = isRecording || !showMic,
-            enabled = isRecording || showMic || hasText || hasAttachments,
-            push = { push },
-            onClick = {
-                when {
-                    isRecording -> listener.onSendRecording()
-                    hasAttachments -> listener.onCommitAttachments()
-                    showMic -> listener.onStartRecording()
-                    hasText -> listener.onSendTextMessage(text.trim())
-                }
-            },
-        )
+        val send: @Composable (Modifier, Float) -> Unit = { gesture, alpha ->
+            SendBubble(
+                backdrop = backdrop,
+                modifier = gesture,
+                contentAlpha = alpha,
+                iconRes = when {
+                    isRecording -> R.drawable.ic_send_24dp
+                    showMic -> R.drawable.ic_mic_24dp
+                    correcting -> R.drawable.ic_done_24dp
+                    else -> R.drawable.ic_send_24dp
+                },
+                isSend = isRecording || !showMic,
+                enabled = isRecording || showMic || hasText || hasAttachments,
+                push = { push },
+                onClick = {
+                    when {
+                        isRecording -> listener.onSendRecording()
+                        hasAttachments -> listener.onCommitAttachments()
+                        showMic -> listener.onStartRecording()
+                        hasText -> listener.onSendTextMessage(text.trim())
+                    }
+                },
+            )
+        }
+        if (conversation != null && !correcting && state.replyingTo.value == null &&
+            eu.siacs.conversations.worker.ScheduledReminderWorker.canSchedule(conversation) &&
+            (if (isRecording) !state.recordingDiscarding.value else hasText || hasAttachments)
+        ) {
+            eu.siacs.conversations.ui.SendLaterGesture(
+                identity = conversation.getUuid(),
+                selfChat = conversation.withSelf(),
+                onSchedule = { at -> listener.onScheduleMessage(at, voice = isRecording) },
+                content = send,
+                onPickerOpen = {
+                    if (isRecording && lastRecording?.paused == false) listener.onPauseRecording()
+                },
+            )
+        } else {
+            send(Modifier, 1f)
+        }
     }
 }
 
@@ -599,6 +619,8 @@ private fun PauseBubble(
 @Composable
 private fun SendBubble(
     backdrop: GlassStack,
+    modifier: Modifier,
+    contentAlpha: Float,
     iconRes: Int,
     isSend: Boolean,
     enabled: Boolean,
@@ -615,7 +637,7 @@ private fun SendBubble(
     LiquidGlassButton(
         onClick = { if (enabled) onClick() },
         glass = backdrop,
-        modifier = Modifier.size(BubbleSize).graphicsLayer { alpha = if (enabled) 1f else 0.5f },
+        modifier = Modifier.size(BubbleSize).then(modifier).graphicsLayer { alpha = contentAlpha * if (enabled) 1f else 0.5f },
         tint = colors.primary.copy(alpha = 0.78f * sendProgress.coerceIn(0f, 1f)),
         // The field presses on it: it gives way a little (the same numbers as extraLayerBlock below).
         fluidShift = { androidx.compose.ui.geometry.Offset(push() * 6.dp.value * density, 0f) },

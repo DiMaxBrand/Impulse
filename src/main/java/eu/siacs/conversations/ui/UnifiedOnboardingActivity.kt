@@ -12,7 +12,6 @@ import android.security.KeyChainAliasCallback
 import android.widget.Toast
 import android.os.Bundle
 import androidx.activity.compose.setContent
-import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -216,10 +215,21 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                             address, hostname, port, pendingJid, inviteUri, selectedChannel, channelInitialized, avatarUri?.toString(), contactsOnly, privacyTouched, avatarStepAvailable)
                     }.collect { checkpoint -> if (checkpoint != null && !completed) session.save(checkpoint) }
                 }
-                BackHandler(enabled = phase in 1..5 || (phase == 0 && (creating != null || simulatedAccountRoute != null))) {
+                // Account setup has already committed at this point.
+                androidx.activity.compose.BackHandler(
+                    enabled = phase == 1 || (phase == 2 && tourPage == 0 && !tourOnly && !avatarStepAvailable)
+                ) {}
+                val backMotion = rememberPredictiveBackMotion(
+                    enabled = (phase == 0 && (creating != null || simulatedAccountRoute != null)) ||
+                        (phase == 2 && (tourPage > 0 || tourOnly || avatarStepAvailable)) || phase == 3 || phase == 5,
+                    route = listOf(phase, tourPage, creating, simulatedAccountRoute),
+                    style = PredictiveBackStyle.fromKey(
+                        androidx.preference.PreferenceManager.getDefaultSharedPreferences(this@UnifiedOnboardingActivity)
+                            .getString(PredictiveBackStyle.PREF_KEY, null)
+                    ),
+                ) {
                     when (phase) {
-                        0 -> creating = null
-                        1 -> Unit // Do not return to credentials after the account is online.
+                        0 -> { creating = null; simulatedAccountRoute = null }
                         2 -> if (tourPage > 0) tourPage-- else if (tourOnly) finish() else if (avatarStepAvailable) phase = 1
                         3 -> phase = 2
                         5 -> phase = 3
@@ -227,7 +237,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                 }
                 AnimatedContent(
                     targetState = phase,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(backMotion),
                     transitionSpec = {
                         (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 12 }) togetherWith
                             (fadeOut(tween(150)) + slideOutHorizontally(tween(180)) { -it / 18 })

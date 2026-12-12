@@ -873,6 +873,9 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         val draft = state.getInput()
         val staged = state.attachments.toList()
         val worker = eu.siacs.conversations.worker.ScheduledReminderWorker.Companion
+        if (!worker.canSchedule(target) ||
+            state.correcting.value != null || state.replyingTo.value != null
+        ) return false
         if (target.nextEncryption == Message.ENCRYPTION_AXOLOTL &&
             trustKeysIfNeeded(target) {}
         ) return false

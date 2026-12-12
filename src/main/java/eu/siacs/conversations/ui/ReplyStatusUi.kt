@@ -1,6 +1,6 @@
 package eu.siacs.conversations.ui
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -144,7 +144,16 @@ internal fun ReplyStatusOverlay(state: ConversationScreenState, listener: Conver
         if (AppearanceState.fullEffects) p.animateTo(if (open) 1f else 0f, spring(dampingRatio = 0.85f, stiffness = 380f))
         else p.snapTo(if (open) 1f else 0f)
     }
-    BackHandler(enabled = open) { state.replyStatusPickerVisible.value = false }
+    PredictiveBackHandler(enabled = open) { events ->
+        try {
+            events.collect { event ->
+                if (AppearanceState.fullEffects) p.snapTo(1f - event.progress * 0.35f)
+            }
+            state.replyStatusPickerVisible.value = false
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            if (open) p.animateTo(1f, spring(dampingRatio = 0.85f, stiffness = 380f))
+        }
+    }
     if (!open && p.value < 0.001f) return
     val density = LocalDensity.current
     var origin by remember { mutableStateOf(Offset.Zero) }
