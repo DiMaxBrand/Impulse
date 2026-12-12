@@ -1928,12 +1928,12 @@ public class XmppConnectionService extends Service {
             }
         }
 
-        final boolean inProgressJoin =
-                account.getXmppConnection()
-                        .getManager(MultiUserChatManager.class)
-                        .isJoinInProgress(conversation);
+        final var roomManager = account.getXmppConnection().getManager(MultiUserChatManager.class);
+        final boolean roomReady = conversation.getMode() != Conversation.MODE_MULTI
+                || (!roomManager.isJoinInProgress(conversation)
+                        && roomManager.getOrCreateState(conversation).online());
 
-        if (account.isOnlineAndConnected() && !inProgressJoin) {
+        if (account.isOnlineAndConnected() && roomReady) {
             switch (message.getEncryption()) {
                 case Message.ENCRYPTION_NONE:
                     if (message.needsUploading()) {

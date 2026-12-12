@@ -117,10 +117,22 @@ public class MultiUserChatManager extends AbstractManager {
                         ex -> catchDiscoError(ex, conversation),
                         MoreExecutors.directExecutor());
 
-        return Futures.transform(
+        final var join = Futures.transform(
                 caughtDisco,
                 v -> checkConfigurationSendPresenceFetchHistory(conversation),
                 MoreExecutors.directExecutor());
+        Futures.addCallback(join, new FutureCallback<Void>() {
+            @Override
+            public void onSuccess(final Void ignored) {}
+
+            @Override
+            public void onFailure(@NonNull final Throwable failure) {
+                synchronized (inProgressConferenceJoins) {
+                    inProgressConferenceJoins.remove(conversation);
+                }
+            }
+        }, MoreExecutors.directExecutor());
+        return join;
     }
 
     private ListenableFuture<Void> catchDiscoError(
@@ -276,10 +288,6 @@ public class MultiUserChatManager extends AbstractManager {
         if (mucOptions.isPrivateAndNonAnonymous()) {
             fetchMembers(conversation);
         }
-        synchronized (this.inProgressConferenceJoins) {
-            this.inProgressConferenceJoins.remove(conversation);
-            this.service.sendUnsentMessages(conversation);
-        }
         return null;
     }
 
@@ -433,6 +441,7 @@ public class MultiUserChatManager extends AbstractManager {
         if (codes.contains(MucUser.STATUS_CODE_SELF_PRESENCE)
                 || (codes.contains(MucUser.STATUS_CODE_ROOM_CREATED)
                         && jid.equals(item.getJid()))) {
+            final boolean wasOnline = mucOptions.online();
             final var current = mucOptions.getSelf().getFullJid();
             if (mucOptions.setSelf(user.asConnectedSelf())) {
                 Log.d(Config.LOGTAG, "role or affiliation changed");
@@ -442,6 +451,13 @@ public class MultiUserChatManager extends AbstractManager {
             service.persistSelfNick(user, modified);
             invokeRenameListener(mucOptions, true);
             service.getAvatarService().clear(mucOptions);
+            final boolean wasJoining;
+            synchronized (this.inProgressConferenceJoins) {
+                wasJoining = this.inProgressConferenceJoins.remove(conversation);
+            }
+            if (!wasOnline || wasJoining) {
+                service.sendUnsentMessages(conversation);
+            }
         } else {
             final var previousMembers = mucOptions.getMembers();
             mucOptions.updateUser(user, null);
@@ -595,6 +611,9 @@ public class MultiUserChatManager extends AbstractManager {
         final var conversation = mucOptions.getConversation();
 
         final var condition = error.getCondition();
+        synchronized (this.inProgressConferenceJoins) {
+            this.inProgressConferenceJoins.remove(conversation);
+        }
 
         if (condition instanceof Condition.Conflict) {
             if (mucOptions.online()) {

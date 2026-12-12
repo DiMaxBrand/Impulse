@@ -182,6 +182,11 @@ public class MessageParser extends AbstractParser
                         Message.STATUS_SEND_FAILED,
                         extractErrorMessage(packet));
                 final Element error = packet.findChild("error");
+                final String roomError = extractErrorMessage(packet);
+                final boolean roomMembershipLost = error != null
+                        && error.hasChild("not-acceptable")
+                        && roomError != null
+                        && roomError.contains("You are not currently connected to this");
                 final boolean pingWorthyError =
                         error != null
                                 && (error.hasChild("not-acceptable")
@@ -191,9 +196,12 @@ public class MessageParser extends AbstractParser
                     Conversation conversation = mXmppConnectionService.find(account, from);
                     if (conversation != null
                             && conversation.getMode() == Conversational.MODE_MULTI) {
-                        if (getManager(MultiUserChatManager.class)
-                                .getOrCreateState(conversation)
-                                .online()) {
+                        final var rooms = getManager(MultiUserChatManager.class);
+                        if (roomMembershipLost && from.isBareJid()
+                                && rooms.getOrCreateState(conversation).online()
+                                && !rooms.isJoinInProgress(conversation)) {
+                            rooms.join(conversation);
+                        } else if (rooms.getOrCreateState(conversation).online()) {
                             Log.d(
                                     Config.LOGTAG,
                                     account.getJid().asBareJid()
