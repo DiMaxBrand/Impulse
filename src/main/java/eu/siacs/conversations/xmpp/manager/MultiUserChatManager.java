@@ -106,7 +106,8 @@ public class MultiUserChatManager extends AbstractManager {
             unavailable(conversation);
         }
         resetState(conversation);
-        this.getOrCreateState(conversation).setAutoPushConfiguration(autoPushConfiguration);
+        final var joiningState = this.getOrCreateState(conversation);
+        joiningState.setAutoPushConfiguration(autoPushConfiguration);
         service.updateConversationUi();
         conversation.setHasMessagesLeftOnServer(false);
         final var disco = fetchDiscoInfo(conversation);
@@ -118,7 +119,6 @@ public class MultiUserChatManager extends AbstractManager {
                         ex -> catchDiscoError(ex, conversation),
                         MoreExecutors.directExecutor());
 
-        final var joiningState = this.getOrCreateState(conversation);
         final var join = Futures.transform(
                 caughtDisco,
                 v -> conversation.getStatus() != Conversation.STATUS_ARCHIVED
@@ -134,6 +134,11 @@ public class MultiUserChatManager extends AbstractManager {
                 synchronized (inProgressConferenceJoins) {
                     if (getState(conversation.getAddress().asBareJid()) == joiningState) {
                         inProgressConferenceJoins.remove(conversation);
+                        if (!joiningState.online() && joiningState.getError() == MucOptions.Error.NONE
+                                && conversation.getStatus() != Conversation.STATUS_ARCHIVED) {
+                            joiningState.setError(failure instanceof TimeoutException
+                                    ? MucOptions.Error.REMOTE_SERVER_TIMEOUT : MucOptions.Error.UNKNOWN);
+                        }
                     }
                 }
                 service.updateConversationUi();

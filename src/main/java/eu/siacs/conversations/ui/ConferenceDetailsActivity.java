@@ -374,6 +374,52 @@ public class ConferenceDetailsActivity extends XmppActivity
                 .isJoinInProgress(conversation);
     }
 
+    private int roomJoinError(final MucOptions.Error error) {
+        return switch (error) {
+            case NONE -> R.string.room_not_joined;
+            case NON_ANONYMOUS -> R.string.group_chat_will_make_your_jabber_id_public;
+            case PASSWORD_REQUIRED -> R.string.conference_requires_password;
+            case MEMBERS_ONLY -> R.string.conference_members_only;
+            case BANNED -> R.string.conference_banned;
+            case NICK_IN_USE -> R.string.nick_in_use;
+            case INVALID_NICK -> R.string.invalid_muc_nick;
+            case SERVER_NOT_FOUND -> R.string.remote_server_not_found;
+            case REMOTE_SERVER_TIMEOUT -> R.string.remote_server_timeout;
+            case RESOURCE_CONSTRAINT -> R.string.conference_resource_constraint;
+            case KICKED -> R.string.conference_kicked;
+            case SHUTDOWN -> R.string.conference_shutdown;
+            case TECHNICAL_PROBLEMS -> R.string.conference_technical_problems;
+            case DESTROYED -> R.string.conference_destroyed;
+            case UNKNOWN -> R.string.conference_unknown_error;
+            case NO_RESPONSE -> R.string.room_join_failed;
+        };
+    }
+
+    private void retryRoomJoin(final Conversation room) {
+        final var service = xmppConnectionService;
+        if (service == null || isJoining(room) || room.getMucOptions().online()
+                || room.getAccount().getStatus() != Account.State.ONLINE) {
+            return;
+        }
+        switch (room.getMucOptions().getError()) {
+            case NON_ANONYMOUS -> new MaterialAlertDialogBuilder(this)
+                    .setMessage(R.string.group_chat_will_make_your_jabber_id_public)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.join, (dialog, which) -> {
+                        room.setAttribute("accept_non_anonymous", true);
+                        service.updateConversation(room);
+                        service.joinMuc(room);
+                    })
+                    .show();
+            case PASSWORD_REQUIRED -> quickPasswordEdit("", value -> {
+                service.providePasswordForMuc(room, value);
+                return null;
+            });
+            case INVALID_NICK, NICK_IN_USE -> binding.editNickButton.performClick();
+            default -> service.joinMuc(room);
+        }
+    }
+
     @Override
     public boolean onOptionsItemSelected(MenuItem menuItem) {
         if (MenuDoubleTabUtil.shouldIgnoreTap()) {
@@ -393,10 +439,8 @@ public class ConferenceDetailsActivity extends XmppActivity
                 saveAsBookmark();
                 break;
             case R.id.action_join_room:
-                if (mConversation != null && xmppConnectionService != null && !isJoining(mConversation)
-                        && !mConversation.getMucOptions().online()) {
-                    xmppConnectionService.joinMuc(mConversation);
-                    updateView();
+                if (mConversation != null) {
+                    retryRoomJoin(mConversation);
                 }
                 return true;
             case R.id.action_leave_room:
@@ -569,7 +613,15 @@ public class ConferenceDetailsActivity extends XmppActivity
         if (room != null) {
             leave.setTitle(room.getMucOptions().moderated() ? R.string.room_leave_channel : R.string.room_leave_group);
         }
-        menu.findItem(R.id.action_join_room).setVisible(room != null
+        final var join = menu.findItem(R.id.action_join_room);
+        if (room != null) {
+            join.setTitle(switch (room.getMucOptions().getError()) {
+                case PASSWORD_REQUIRED -> R.string.enter_password;
+                case NICK_IN_USE, INVALID_NICK -> R.string.edit;
+                default -> R.string.room_join;
+            });
+        }
+        join.setVisible(room != null
                 && room.getAccount().getStatus() == Account.State.ONLINE
                 && !room.getMucOptions().online() && !isJoining(room));
         final MenuItem customNotifications = menu.findItem(R.id.action_custom_notifications);
@@ -676,8 +728,7 @@ public class ConferenceDetailsActivity extends XmppActivity
                         ? R.string.room_account_offline
                         : mucOptions.online() ? R.string.room_connected
                         : isJoining(mConversation) ? R.string.joining_conference
-                        : mucOptions.getError() == MucOptions.Error.NONE ? R.string.room_not_joined
-                        : R.string.room_join_failed),
+                        : roomJoinError(mucOptions.getError())),
                 mucOptions.getAvatar());
         this.binding.editMucNameButton.setVisibility(
                 (self.ranks(Affiliation.OWNER) || mucOptions.canChangeSubject())
