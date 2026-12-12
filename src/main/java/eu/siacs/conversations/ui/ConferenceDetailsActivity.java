@@ -34,6 +34,8 @@ import eu.siacs.conversations.entities.Conversation;
 import eu.siacs.conversations.entities.Conversational;
 import eu.siacs.conversations.entities.MucOptions;
 import eu.siacs.conversations.entities.MucOptions.User;
+import eu.siacs.conversations.entities.Account;
+import eu.siacs.conversations.services.XmppConnectionService;
 import eu.siacs.conversations.services.XmppConnectionService.OnConversationUpdate;
 import eu.siacs.conversations.services.XmppConnectionService.OnMucRosterUpdate;
 import eu.siacs.conversations.ui.adapter.MediaAdapter;
@@ -344,6 +346,34 @@ public class ConferenceDetailsActivity extends XmppActivity
         super.onSaveInstanceState(savedInstanceState);
     }
 
+    static void confirmLeave(
+            final Activity activity, final XmppConnectionService service,
+            final Conversation conversation, final Runnable onLeft) {
+        final var bookmark = conversation.getBookmark();
+        if (bookmark != null && bookmark.isAutoJoin()
+                && conversation.getAccount().getStatus() != Account.State.ONLINE) {
+            Toast.makeText(activity, R.string.room_leave_requires_connection, Toast.LENGTH_LONG).show();
+            return;
+        }
+        final int label = conversation.getMucOptions().moderated()
+                ? R.string.room_leave_channel : R.string.room_leave_group;
+        new MaterialAlertDialogBuilder(activity)
+                .setTitle(label)
+                .setMessage(R.string.room_leave_confirmation)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(label, (dialog, which) -> {
+                    service.archiveConversation(conversation);
+                    onLeft.run();
+                })
+                .show();
+    }
+
+    private boolean isJoining(final Conversation conversation) {
+        return conversation.getAccount().getXmppConnection()
+                .getManager(eu.siacs.conversations.xmpp.manager.MultiUserChatManager.class)
+                .isJoinInProgress(conversation);
+    }
+
     @Override
     public boolean onOptionsItemSelected(MenuItem menuItem) {
         if (MenuDoubleTabUtil.shouldIgnoreTap()) {
@@ -362,6 +392,18 @@ public class ConferenceDetailsActivity extends XmppActivity
             case R.id.action_save_as_bookmark:
                 saveAsBookmark();
                 break;
+            case R.id.action_join_room:
+                if (mConversation != null && xmppConnectionService != null && !isJoining(mConversation)
+                        && !mConversation.getMucOptions().online()) {
+                    xmppConnectionService.joinMuc(mConversation);
+                    updateView();
+                }
+                return true;
+            case R.id.action_leave_room:
+                if (mConversation != null && xmppConnectionService != null) {
+                    confirmLeave(this, xmppConnectionService, mConversation, this::finish);
+                }
+                return true;
             case R.id.action_destroy_room:
                 destroyRoom();
                 break;
@@ -521,6 +563,15 @@ public class ConferenceDetailsActivity extends XmppActivity
         final MenuItem destroy = menu.findItem(R.id.action_destroy_room);
         destroy.setTitle(groupChat ? R.string.destroy_room : R.string.destroy_channel);
         AccountUtils.showHideMenuItems(menu);
+        final var room = mConversation;
+        final var leave = menu.findItem(R.id.action_leave_room);
+        leave.setVisible(room != null);
+        if (room != null) {
+            leave.setTitle(room.getMucOptions().moderated() ? R.string.room_leave_channel : R.string.room_leave_group);
+        }
+        menu.findItem(R.id.action_join_room).setVisible(room != null
+                && room.getAccount().getStatus() == Account.State.ONLINE
+                && !room.getMucOptions().online() && !isJoining(room));
         final MenuItem customNotifications = menu.findItem(R.id.action_custom_notifications);
         customNotifications.setVisible(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R);
         return super.onCreateOptionsMenu(menu);
@@ -621,6 +672,12 @@ public class ConferenceDetailsActivity extends XmppActivity
         roomDetailsHost.update(
                 mConversation.getName().toString(),
                 getString(mucOptions.moderated() ? R.string.channel_details : R.string.action_muc_details),
+                getString(mConversation.getAccount().getStatus() != Account.State.ONLINE
+                        ? R.string.room_account_offline
+                        : mucOptions.online() ? R.string.room_connected
+                        : isJoining(mConversation) ? R.string.joining_conference
+                        : mucOptions.getError() == MucOptions.Error.NONE ? R.string.room_not_joined
+                        : R.string.room_join_failed),
                 mucOptions.getAvatar());
         this.binding.editMucNameButton.setVisibility(
                 (self.ranks(Affiliation.OWNER) || mucOptions.canChangeSubject())

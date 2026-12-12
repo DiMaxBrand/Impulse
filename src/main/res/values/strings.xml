@@ -1920,4 +1920,13 @@
     <string name="format_purple">Purple</string>
     <string name="format_pink">Pink</string>
     <string name="format_older_clients">Older versions may show some formatting as plain text.</string>
+    <string name="room_connected">Connected</string>
+    <string name="room_not_joined">Not joined</string>
+    <string name="room_join_failed">Could not join</string>
+    <string name="room_account_offline">Account offline</string>
+    <string name="room_join">Join room</string>
+    <string name="room_leave_group">Leave group</string>
+    <string name="room_leave_channel">Leave channel</string>
+    <string name="room_leave_confirmation">You will stop receiving new room messages on this account. Your chat history is kept.</string>
+    <string name="room_leave_requires_connection">Connect your account first so Impulse can turn off automatic joining.</string>
 </resources>

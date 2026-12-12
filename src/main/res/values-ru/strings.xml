@@ -1988,4 +1988,13 @@
     <string name="format_purple">Фиолетовый</string>
     <string name="format_pink">Розовый</string>
     <string name="format_older_clients">В старых версиях часть форматирования может отображаться обычным текстом.</string>
+    <string name="room_connected">Подключено</string>
+    <string name="room_not_joined">Не подключено</string>
+    <string name="room_join_failed">Не удалось подключиться</string>
+    <string name="room_account_offline">Аккаунт не в сети</string>
+    <string name="room_join">Подключиться</string>
+    <string name="room_leave_group">Выйти из группы</string>
+    <string name="room_leave_channel">Выйти из канала</string>
+    <string name="room_leave_confirmation">Вы перестанете получать новые сообщения из этого чата. История переписки сохранится.</string>
+    <string name="room_leave_requires_connection">Подключите аккаунт, чтобы Импульс мог отключить автоматический вход.</string>
 </resources>

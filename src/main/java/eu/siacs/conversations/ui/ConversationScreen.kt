@@ -2109,7 +2109,11 @@ private fun ConversationTopBar(
                 }
                 ExpressiveMenuItem(
                     R.drawable.ic_archive_24dp,
-                    stringResource(R.string.action_archive_chat),
+                    stringResource(when {
+                        conversation == null || isSingle -> R.string.action_archive_chat
+                        conversation.mucOptions.moderated() -> R.string.room_leave_channel
+                        else -> R.string.room_leave_group
+                    }),
                     dismissThen(listener::onArchiveConversation),
                 )
                 ExpressiveMenuItem(

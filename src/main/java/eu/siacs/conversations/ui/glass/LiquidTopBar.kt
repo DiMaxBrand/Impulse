@@ -334,7 +334,12 @@ fun LiquidChatMenuOverlay(
                 listener::onBlockContact,
             )
         }
-        entry(R.drawable.ic_archive_24dp, R.string.action_archive_chat, listener::onArchiveConversation)
+        val archiveLabel = when {
+            conversation == null || isSingle -> R.string.action_archive_chat
+            conversation.mucOptions.moderated() -> R.string.room_leave_channel
+            else -> R.string.room_leave_group
+        }
+        entry(R.drawable.ic_archive_24dp, archiveLabel, listener::onArchiveConversation)
         entry(R.drawable.ic_help_24dp, R.string.help_and_support, listener::onOpenHelp)
     }
 }

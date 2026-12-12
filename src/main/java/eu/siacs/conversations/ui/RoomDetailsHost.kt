@@ -22,10 +22,10 @@ internal class RoomDetailsHost {
 
     private var room by mutableStateOf<Room?>(null)
 
-    private data class Room(val name: String, val type: String, val avatarKey: String?)
+    private data class Room(val name: String, val type: String, val connectionStatus: String, val avatarKey: String?)
 
-    fun update(name: String, type: String, avatarKey: String?) {
-        room = Room(name, type, avatarKey)
+    fun update(name: String, type: String, connectionStatus: String, avatarKey: String?) {
+        room = Room(name, type, connectionStatus, avatarKey)
     }
 
     fun setup(view: ComposeView, controls: View, avatar: () -> Bitmap?, onAvatar: () -> Unit, onBack: () -> Unit) {
@@ -36,7 +36,7 @@ internal class RoomDetailsHost {
                     allowPredictive = !editing) { titleAlpha ->
                     if (current != null) {
                         Column(Modifier.fillMaxWidth()) {
-                            RoomDetailsHeading(current.name, current.type, titleAlpha)
+                            RoomDetailsHeading(current.name, current.type, current.connectionStatus, titleAlpha)
                             AndroidView(factory = { controls }, modifier = Modifier.fillMaxWidth())
                         }
                     }
@@ -47,9 +47,10 @@ internal class RoomDetailsHost {
 }
 
 @androidx.compose.runtime.Composable
-private fun RoomDetailsHeading(name: String, type: String, alpha: Float) {
+private fun RoomDetailsHeading(name: String, type: String, connectionStatus: String, alpha: Float) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp)) {
         Text(name, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha))
         Text(type, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(connectionStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

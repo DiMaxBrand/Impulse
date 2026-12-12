@@ -415,6 +415,11 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
 
     override fun onResume() {
         super.onResume()
+        val opened = conversation
+        if (opened?.getStatus() == Conversation.STATUS_ARCHIVED) {
+            (activity as? ConversationsActivity)?.onConversationArchived(opened)
+            return
+        }
         dismissOpenedChatNotification()
         // Read-marking is now progressive (see onMarkReadUpTo / the viewport-tracking effect in
         // MessageList) — it fires as soon as the first layout pass populates visibleItemsInfo,
@@ -2060,7 +2065,13 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
 
     override fun onArchiveConversation() {
         val c = conversation ?: return
-        getXmppConnectionService()?.archiveConversation(c)
+        val service = getXmppConnectionService() ?: return
+        if (c.getMode() == Conversational.MODE_MULTI) {
+            val host = activity as? ConversationsActivity ?: return
+            ConferenceDetailsActivity.confirmLeave(host, service, c) { host.onConversationArchived(c) }
+        } else {
+            service.archiveConversation(c)
+        }
     }
 
     override fun onSendReactions(message: Message, reactions: Set<String>) {

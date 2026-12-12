@@ -107,6 +107,7 @@ public class MultiUserChatManager extends AbstractManager {
         }
         resetState(conversation);
         this.getOrCreateState(conversation).setAutoPushConfiguration(autoPushConfiguration);
+        service.updateConversationUi();
         conversation.setHasMessagesLeftOnServer(false);
         final var disco = fetchDiscoInfo(conversation);
 
@@ -117,9 +118,12 @@ public class MultiUserChatManager extends AbstractManager {
                         ex -> catchDiscoError(ex, conversation),
                         MoreExecutors.directExecutor());
 
+        final var joiningState = this.getOrCreateState(conversation);
         final var join = Futures.transform(
                 caughtDisco,
-                v -> checkConfigurationSendPresenceFetchHistory(conversation),
+                v -> conversation.getStatus() != Conversation.STATUS_ARCHIVED
+                                && getState(conversation.getAddress().asBareJid()) == joiningState
+                        ? checkConfigurationSendPresenceFetchHistory(conversation) : null,
                 MoreExecutors.directExecutor());
         Futures.addCallback(join, new FutureCallback<Void>() {
             @Override
@@ -128,8 +132,11 @@ public class MultiUserChatManager extends AbstractManager {
             @Override
             public void onFailure(@NonNull final Throwable failure) {
                 synchronized (inProgressConferenceJoins) {
-                    inProgressConferenceJoins.remove(conversation);
+                    if (getState(conversation.getAddress().asBareJid()) == joiningState) {
+                        inProgressConferenceJoins.remove(conversation);
+                    }
                 }
+                service.updateConversationUi();
             }
         }, MoreExecutors.directExecutor());
         return join;
@@ -277,6 +284,17 @@ public class MultiUserChatManager extends AbstractManager {
             history.setSince(conversation.getLastMessageTransmitted().getTimestamp());
         }
         available(joinJid, mucOptions.nonanonymous(), x);
+        FUTURE_TIMEOUT_EXECUTOR.schedule(() -> {
+            synchronized (this.inProgressConferenceJoins) {
+                if (getState(joinJid.asBareJid()) != mucOptions
+                        || mucOptions.online()
+                        || !this.inProgressConferenceJoins.remove(conversation)) {
+                    return;
+                }
+                mucOptions.setError(MucOptions.Error.NO_RESPONSE);
+            }
+            service.updateConversationUi();
+        }, 30, java.util.concurrent.TimeUnit.SECONDS);
         if (!joinJid.equals(conversation.getAddress())) {
             conversation.setContactJid(joinJid);
             getDatabase().updateConversation(conversation);
@@ -363,6 +381,9 @@ public class MultiUserChatManager extends AbstractManager {
     }
 
     public void leave(final Conversation conversation) {
+        synchronized (this.inProgressConferenceJoins) {
+            this.inProgressConferenceJoins.remove(conversation);
+        }
         getManager(DiscoManager.class).clear(conversation.getAddress().asBareJid());
         resetState(conversation);
         unavailable(conversation);
