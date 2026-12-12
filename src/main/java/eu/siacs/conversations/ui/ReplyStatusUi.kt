@@ -107,6 +107,9 @@ internal fun ReplyStatusComposerChip(state: ConversationScreenState, listener: C
 
 @Composable
 internal fun ReplyStatusChoices(state: ConversationScreenState, listener: ConversationScreenListener, showTitle: Boolean = true) {
+    val choiceColors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+        contentColor = androidx.compose.material3.LocalContentColor.current,
+    )
     val current = rememberReplyStatus(state.conversation.value, true)
     var clear by remember { mutableStateOf(current?.clearOnSend ?: true) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -118,7 +121,11 @@ internal fun ReplyStatusChoices(state: ConversationScreenState, listener: Conver
             }
         }
         listOf("working", "checking", "waiting").forEach { code ->
-            TextButton(onClick = { listener.onSetReplyStatus(code, clear) }, modifier = Modifier.fillMaxWidth()) {
+            TextButton(
+                onClick = { listener.onSetReplyStatus(code, clear) },
+                modifier = Modifier.fillMaxWidth(),
+                colors = choiceColors,
+            ) {
                 ReplyStatusText(code)
             }
         }
@@ -128,7 +135,7 @@ internal fun ReplyStatusChoices(state: ConversationScreenState, listener: Conver
             Switch(checked = clear, onCheckedChange = { clear = it })
         }
         Text(stringResource(R.string.reply_status_expiry), style = MaterialTheme.typography.bodySmall)
-        if (current != null) TextButton(onClick = { listener.onSetReplyStatus("clear", true) }) {
+        if (current != null) TextButton(onClick = { listener.onSetReplyStatus("clear", true) }, colors = choiceColors) {
             Text(stringResource(R.string.reply_status_clear))
         }
     }

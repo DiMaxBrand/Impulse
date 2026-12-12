@@ -249,8 +249,15 @@ internal fun AttachCardOverlay(state: ConversationScreenState, listener: Convers
         val corner = lerp(24f, 28f, p.coerceIn(0f, 1f)).dp
         val shape = RoundedCornerShape(corner)
         val colors = MaterialTheme.colorScheme
-        val container = lerpColor(colors.surfaceContainer, colors.tertiaryContainer, tint.value)
-        val onContainer = lerpColor(colors.onSurface, colors.onTertiaryContainer, tint.value)
+        val dark = androidx.compose.foundation.isSystemInDarkTheme()
+        // Seeded Material palettes can have a bright tertiary container in dark mode.
+        // Keep its hue as an accent over the dark surface and use one matching foreground.
+        val expandedContainer = if (dark) {
+            lerpColor(colors.surfaceContainer, colors.tertiaryContainer, 0.20f)
+        } else colors.tertiaryContainer
+        val expandedContent = if (dark) colors.onSurface else colors.onTertiaryContainer
+        val container = lerpColor(colors.surfaceContainer, expandedContainer, tint.value)
+        val onContainer = lerpColor(colors.onSurface, expandedContent, tint.value)
 
         Box(
             Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }
@@ -276,15 +283,17 @@ internal fun AttachCardOverlay(state: ConversationScreenState, listener: Convers
                     Text(
                         text = stringResource(R.string.attach_file),
                         style = MaterialTheme.typography.titleMedium,
-                        color = colors.onTertiaryContainer,
+                        color = onContainer,
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                TileRows(tiles, tileWidth, colors.onTertiaryContainer)
+                TileRows(tiles, tileWidth, onContainer)
                 if (conversation?.getMode() == Conversational.MODE_SINGLE) {
                     Spacer(Modifier.height(8.dp))
                     Surface(
-                        color = colors.onTertiaryContainer.copy(alpha = 0.1f), shape = RoundedCornerShape(20.dp),
+                        color = onContainer.copy(alpha = 0.1f),
+                        contentColor = onContainer,
+                        shape = RoundedCornerShape(20.dp),
                         modifier = Modifier.fillMaxWidth().height(statusHeight)
                             .onGloballyPositioned {
                                 val bounds = it.boundsInWindow()
@@ -309,11 +318,11 @@ internal fun AttachCardOverlay(state: ConversationScreenState, listener: Convers
                     Text(
                         text = stringResource(R.string.attach_support_section),
                         style = MaterialTheme.typography.labelMedium,
-                        color = colors.onTertiaryContainer.copy(alpha = 0.72f),
+                        color = onContainer.copy(alpha = 0.72f),
                         modifier = Modifier.height(16.dp),
                     )
                     Spacer(Modifier.height(Gap))
-                    TileRows(supportTiles, tileWidth, colors.onTertiaryContainer)
+                    TileRows(supportTiles, tileWidth, onContainer)
                 }
             }
         }
