@@ -219,7 +219,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                 androidx.activity.compose.BackHandler(
                     enabled = phase == 1 || (phase == 2 && tourPage == 0 && !tourOnly && !avatarStepAvailable)
                 ) {}
-                val backMotion = rememberPredictiveBackMotion(
+                val (backMotion, previousStep) = rememberPredictiveBackMotion(
                     enabled = (phase == 0 && (creating != null || simulatedAccountRoute != null)) ||
                         (phase == 2 && (tourPage > 0 || tourOnly || avatarStepAvailable)) || phase == 3 || phase == 5,
                     route = listOf(phase, tourPage, creating, simulatedAccountRoute),
@@ -245,7 +245,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                     label = "onboarding_stage",
                 ) { stage ->
                 if (stage == 5) {
-                    NotificationSetupScreen(onDone = { completeOnboarding() }, onBack = { phase = 3 }, onboardingProgress = progressAnimation)
+                    NotificationSetupScreen(onDone = { completeOnboarding() }, onBack = previousStep, onboardingProgress = progressAnimation)
                 } else Box(
                     Modifier.fillMaxSize().background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow),
                 ) {
@@ -322,7 +322,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                         OnboardingNavigationDock(
                             progress = (tourPage + 3f) / (ONBOARDING_TOUR_PAGES + 5), animation = progressAnimation,
                             previousLabel = stringResource(R.string.back),
-                            onPrevious = { if (tourPage > 0) tourPage-- else if (tourOnly) finish() else if (avatarStepAvailable) phase = 1 },
+                            onPrevious = previousStep,
                             previousEnabled = tourPage > 0 || tourOnly || avatarStepAvailable,
                             nextLabel = stringResource(if (tourOnly && tourPage == ONBOARDING_TOUR_PAGES - 1) R.string.notification_setup_done else R.string.next),
                             onNext = { if (tourPage < ONBOARDING_TOUR_PAGES - 1) tourPage++ else if (tourOnly) finish() else openUpdates() },
@@ -347,7 +347,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                         updateMessage?.let { Text(it) }
                         OnboardingNavigationDock(
                             progress = (ONBOARDING_TOUR_PAGES + 3f) / (ONBOARDING_TOUR_PAGES + 5), animation = progressAnimation,
-                            previousLabel = stringResource(R.string.back), onPrevious = { phase = 2 },
+                            previousLabel = stringResource(R.string.back), onPrevious = previousStep,
                             nextLabel = stringResource(R.string.next), onNext = { phase = 5 },
                         )
                     } else if (stage == 6) {
@@ -394,7 +394,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                             OnboardingNavigationDock(
                                 progress = 0.1f, animation = progressAnimation,
                                 previousLabel = stringResource(R.string.back),
-                                onPrevious = { creating = null; simulatedAccountRoute = null },
+                                onPrevious = previousStep,
                                 nextLabel = stringResource(R.string.next),
                                 onNext = { creating?.let(::submit) ?: completeSimulatedAccountRoute() },
                                 nextEnabled = backendReady || simulateAccountSetup,
@@ -487,7 +487,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                         }
                         OnboardingNavigationDock(
                             progress = 0.1f, animation = progressAnimation,
-                            previousLabel = stringResource(R.string.back), onPrevious = { creating = null },
+                            previousLabel = stringResource(R.string.back), onPrevious = previousStep,
                             nextLabel = stringResource(R.string.next), onNext = { submit(mode) },
                             nextEnabled = backendReady || simulateAccountSetup,
                         )

@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.Flow
 
 internal enum class PredictiveBackStyle(val key: String, val title: Int) {
     DEFAULT("default", eu.siacs.conversations.R.string.feature_flag_option_default),
@@ -88,6 +90,10 @@ internal fun rememberBackWindowShape(): Shape {
     return remember(radius, density) {
         radius?.let { RoundedCornerShape(with(density) { it.toDp() }) } ?: DefaultBackShape
     }
+}
+
+internal suspend fun animateToolbarBack(update: (Float) -> Unit) {
+    animate(0f, 0.72f, animationSpec = tween(150)) { value, _ -> update(value) }
 }
 
 internal suspend fun finishBackPageMotion(
@@ -164,8 +170,9 @@ internal fun <Page : Enum<Page>> ScreenPredictiveBack(
     previous: Page?,
     style: PredictiveBackStyle,
     onBack: (Page) -> Unit,
-    content: @Composable (Page) -> Unit,
+    content: @Composable (Page, (() -> Unit)?) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     val saved = rememberSaveableStateHolder()
     var active by remember(current) { mutableStateOf(false) }
     var progress by remember(current) { mutableFloatStateOf(0f) }
@@ -173,11 +180,17 @@ internal fun <Page : Enum<Page>> ScreenPredictiveBack(
     var commit by remember(current) { mutableFloatStateOf(0f) }
     var direction by remember(current) { mutableFloatStateOf(1f) }
 
-    PredictiveBackHandler(enabled = previous != null) { events ->
-        val destination = previous ?: return@PredictiveBackHandler
+    suspend fun returnToPrevious(events: Flow<BackEventCompat>? = null) {
+        val destination = previous ?: return
+        if (active) return
         var originY = 0f
         try {
-            events.collect { event ->
+            if (events == null && !AppearanceState.noMotion) {
+                direction = 1f
+                active = true
+                animateToolbarBack { progress = it }
+            }
+            events?.collect { event ->
                 if (!active) {
                     active = true
                     originY = event.touchY
@@ -210,6 +223,10 @@ internal fun <Page : Enum<Page>> ScreenPredictiveBack(
         }
     }
 
+    PredictiveBackHandler(enabled = previous != null) { returnToPrevious(it) }
+    val toolbarBack: (() -> Unit)? = if (previous == null) null else {
+        { scope.launch { returnToPrevious() }; Unit }
+    }
     val surface = MaterialTheme.colorScheme.surface
     val windowShape = rememberBackWindowShape()
     val pages = if (active && previous != null) listOf(previous, current) else listOf(current)
@@ -228,7 +245,7 @@ internal fun <Page : Enum<Page>> ScreenPredictiveBack(
                                     entering = !outgoing)
                             }
                         }.then(if (active) Modifier.background(surface) else Modifier),
-                    ) { content(page) }
+                    ) { content(page, toolbarBack) }
                 }
             }
         }
@@ -242,7 +259,8 @@ internal fun rememberPredictiveBackMotion(
     route: Any,
     style: PredictiveBackStyle,
     onBack: () -> Unit,
-): Modifier {
+): Pair<Modifier, () -> Unit> {
+    val scope = rememberCoroutineScope()
     var active by remember(route) { mutableStateOf(false) }
     var progress by remember(route) { mutableFloatStateOf(0f) }
     var commit by remember(route) { mutableFloatStateOf(0f) }
@@ -251,17 +269,23 @@ internal fun rememberPredictiveBackMotion(
     val shape = rememberBackWindowShape()
     val performBack by rememberUpdatedState(onBack)
 
-    PredictiveBackHandler(enabled = enabled) { events ->
+    suspend fun returnToPrevious(events: Flow<BackEventCompat>? = null) {
+        if (active) return
         var originY = 0f
         try {
-            events.collect { event ->
-                if (!active) {
+            events?.collect { event ->
+                if (!active && !AppearanceState.noMotion) {
                     active = true
                     originY = event.touchY
                     direction = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
                 }
                 progress = smoothBackProgress(progress, event.progress)
                 vertical = event.touchY - originY
+            }
+            if (!active && !AppearanceState.noMotion) {
+                active = true
+                direction = 1f
+                animateToolbarBack { progress = it }
             }
             if (active) {
                 finishBackPageMotion(style, progress) { gesture, finish ->
@@ -283,9 +307,11 @@ internal fun rememberPredictiveBackMotion(
             vertical = 0f
         }
     }
-    return Modifier.graphicsLayer {
+    PredictiveBackHandler(enabled = enabled) { returnToPrevious(it) }
+    val motion = Modifier.graphicsLayer {
         if (active) applyBackPageMotion(style, progress, direction, vertical, commit, shape)
     }
+    return motion to { scope.launch { returnToPrevious() }; Unit }
 }
 
 /** Previews part of the close motion, then lets the existing exit transition finish it. */

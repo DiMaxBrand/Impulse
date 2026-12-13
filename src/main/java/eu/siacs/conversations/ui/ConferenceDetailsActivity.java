@@ -428,8 +428,8 @@ public class ConferenceDetailsActivity extends XmppActivity
         }
         switch (menuItem.getItemId()) {
             case android.R.id.home:
-                finish();
-                break;
+                getOnBackPressedDispatcher().onBackPressed();
+                return true;
             case R.id.action_share_http:
                 shareLink(true);
                 break;

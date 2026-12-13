@@ -42,7 +42,7 @@ class SearchActivity : XmppActivity(), OnSearchResultsAvailable {
                     state = state,
                     scopes = ::scopes,
                     focusOnStart = initial.isNullOrEmpty(),
-                    onBack = { finish() },
+                    onBack = { onBackPressedDispatcher.onBackPressed() },
                     onShowInChat = { openMessage(it, reply = false) },
                     onReply = { openMessage(it, reply = true) },
                     onCopy = { ShareUtil.copyToClipboard(this, it) },

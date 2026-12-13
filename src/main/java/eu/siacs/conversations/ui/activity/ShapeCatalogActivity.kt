@@ -83,7 +83,7 @@ class ShapeCatalogActivity : ActionBarActivity() {
                         TopAppBar(
                             title = { Text(stringResource(R.string.shape_catalog_title)) },
                             navigationIcon = {
-                                IconButton(onClick = { finish() }) {
+                                IconButton(onClick = { onBackPressedDispatcher.onBackPressed() }) {
                                     Icon(
                                         painter = painterResource(R.drawable.ic_arrow_back_24dp),
                                         contentDescription = null,

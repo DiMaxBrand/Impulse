@@ -230,7 +230,7 @@ class AccountsHubActivity : XmppActivity(), OnAccountUpdate {
 
     private val hubActions by lazy {
         AccountsHubActions(
-            onBack = { finish() },
+            onBack = { onBackPressedDispatcher.onBackPressed() },
             onAddAccount = { startActivity(Intent(this, EditAccountActivity::class.java)) },
             onToggleEnabled = ::setEnabled,
             onAvatar = { account ->

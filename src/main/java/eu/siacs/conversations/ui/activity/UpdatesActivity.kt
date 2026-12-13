@@ -67,7 +67,7 @@ class UpdatesActivity : ActionBarActivity() {
                         TopAppBar(
                             title = { Text(stringResource(R.string.updates_screen_title)) },
                             navigationIcon = {
-                                IconButton(onClick = { finish() }) {
+                                IconButton(onClick = { onBackPressedDispatcher.onBackPressed() }) {
                                     Icon(
                                         painter = painterResource(R.drawable.ic_arrow_back_24dp),
                                         contentDescription = null,

@@ -70,7 +70,7 @@ class MediaBrowserActivity : XmppActivity(), OnMediaLoaded {
                     filters = filters.value,
                     selection = selection,
                     canSave = canSave(),
-                    onBack = { finish() },
+                    onBack = { onBackPressedDispatcher.onBackPressed() },
                     onToggleFilter = { toggleFilter(it) },
                     onClick = { a, bounds -> open(a, bounds) },
                     onLongClick = { toggleSelection(it) },

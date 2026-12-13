@@ -79,7 +79,7 @@ class AppearanceActivity : ActionBarActivity() {
                     },
                     style = PredictiveBackStyle.fromKey(settings.predictiveBack.value),
                     onBack = { page = it },
-                ) { shownPage ->
+                ) { shownPage, toolbarBack ->
                 Scaffold(
                     containerColor = androidx.compose.ui.graphics.Color.Transparent,
                     topBar = {
@@ -100,9 +100,7 @@ class AppearanceActivity : ActionBarActivity() {
                                     }))
                             },
                             navigationIcon = {
-                                IconButton(onClick = {
-                                    if (page != AppearancePage.MAIN) page = AppearancePage.MAIN else finish()
-                                }) {
+                                IconButton(onClick = toolbarBack ?: { onBackPressedDispatcher.onBackPressed() }) {
                                     Icon(painterResource(R.drawable.ic_arrow_back_24dp), contentDescription = null)
                                 }
                             },
@@ -133,7 +131,7 @@ class AppearanceActivity : ActionBarActivity() {
                             onOpenLab = { page = AppearancePage.LAB },
                             onOpenPlayground = { bounds -> playgroundOrigin = bounds; page = AppearancePage.PLAYGROUND },
                             playgroundOrigin = playgroundOrigin,
-                            onClosePlayground = { page = AppearancePage.LAB },
+                            onClosePlayground = toolbarBack ?: { page = AppearancePage.LAB },
                             onStyleChosen = { picked ->
                                 if (picked == eu.siacs.conversations.ui.InterfaceStyle.GLASS) celebrate++
                             },

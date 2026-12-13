@@ -579,8 +579,8 @@ public abstract class XmppActivity extends ActionBarActivity {
                 AccountUtils.launchManageAccount(this);
                 break;
             case android.R.id.home:
-                finish();
-                break;
+                getOnBackPressedDispatcher().onBackPressed();
+                return true;
             case R.id.action_show_qr_code:
                 showQrCode();
                 break;

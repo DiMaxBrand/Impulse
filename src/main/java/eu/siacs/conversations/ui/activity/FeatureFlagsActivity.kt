@@ -60,7 +60,7 @@ class FeatureFlagsActivity : ActionBarActivity() {
                         TopAppBar(
                             title = { Text(stringResource(R.string.feature_flags_title)) },
                             navigationIcon = {
-                                IconButton(onClick = { finish() }) {
+                                IconButton(onClick = { onBackPressedDispatcher.onBackPressed() }) {
                                     Icon(
                                         painter = painterResource(R.drawable.ic_arrow_back_24dp),
                                         contentDescription = null,

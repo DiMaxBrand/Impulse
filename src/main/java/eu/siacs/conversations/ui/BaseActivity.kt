@@ -1,6 +1,8 @@
 package eu.siacs.conversations.ui
 
 import android.util.Log
+import android.os.Build
+import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import eu.siacs.conversations.AppSettings
@@ -9,6 +11,13 @@ import eu.siacs.conversations.ui.util.SettingsUtils
 abstract class BaseActivity : AppCompatActivity() {
     private var isDynamicColors: Boolean? = null
     private var accentSeed: Int? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            installDefaultActivityBack(this)
+        }
+    }
 
     override fun onStart() {
         super.onStart()

@@ -174,31 +174,42 @@ internal fun ProfileDetailsLayout(
     val backWindowShape = rememberBackWindowShape()
     var backCommit by remember { mutableFloatStateOf(0f) }
 
-    PredictiveBackHandler(
-        enabled = allowPredictive && target != null && window != null &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !AppearanceState.noMotion,
-    ) { events ->
+    val canAnimateBack = allowPredictive && target != null && window != null &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !AppearanceState.noMotion
+
+    suspend fun returnToChat(events: kotlinx.coroutines.flow.Flow<BackEventCompat>? = null) {
+        if (backActive) return
         var originY = 0f
         var committed = false
-        var oldBackground: android.graphics.drawable.Drawable? = null
+        var sawGesture = false
+        val oldBackground = window?.decorView?.background
+        fun begin(direction: Float) {
+            window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+            activity?.setTranslucent(true)
+            backScroll = scroll.value.toFloat()
+            flightStartsInToolbar = toolbarName?.let { toolbar ->
+                bodyName?.let { body -> body.isEmpty || body.top <= toolbar.bottom } ?: true
+            } ?: false
+            flightName = if (flightStartsInToolbar) toolbarName else bodyName
+            backDirection = direction
+            backActive = true
+        }
         try {
-            events.collect { event ->
-                if (!backActive) {
-                    oldBackground = window?.decorView?.background
-                    window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
-                    activity?.setTranslucent(true)
-                    originY = event.touchY
-                    backScroll = scroll.value.toFloat()
-                    flightStartsInToolbar = toolbarName?.let { toolbar ->
-                        bodyName?.let { body -> body.isEmpty || body.top <= toolbar.bottom } ?: true
-                    } ?: false
-                    flightName = if (flightStartsInToolbar) toolbarName else bodyName
-                    backDirection = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-                    backActive = true
+            if (events == null) {
+                begin(1f)
+            } else {
+                events.collect { event ->
+                    sawGesture = true
+                    if (!backActive) {
+                        originY = event.touchY
+                        begin(if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f)
+                    }
+                    backProgress = smoothBackProgress(backProgress, event.progress)
+                    backVertical = event.touchY - originY
                 }
-                backProgress = smoothBackProgress(backProgress, event.progress)
-                backVertical = event.touchY - originY
             }
+            if (!backActive) begin(1f)
+            if (!sawGesture) animateToolbarBack { backProgress = it }
             if (backActive) {
                 finishBackPageMotion(backStyle, backProgress) { gesture, finish ->
                     backProgress = gesture
@@ -226,6 +237,12 @@ internal fun ProfileDetailsLayout(
                 activity?.setTranslucent(false)
             }
         }
+    }
+
+    PredictiveBackHandler(enabled = canAnimateBack) { returnToChat(it) }
+    val toolbarBack: () -> Unit = {
+        if (canAnimateBack) scope.launch { returnToChat() }
+        else onBack()
     }
 
     // The picture.
@@ -362,7 +379,7 @@ internal fun ProfileDetailsLayout(
                     }
                 }
             }
-            TopBar(name.orEmpty(), s, metrics, glass, glassStack, onBack, movingName,
+            TopBar(name.orEmpty(), s, metrics, glass, glassStack, toolbarBack, movingName,
                 Modifier.onGloballyPositioned { if (!backActive) toolbarName = it.boundsInWindow() })
         }
         if (backActive && name != null) {
