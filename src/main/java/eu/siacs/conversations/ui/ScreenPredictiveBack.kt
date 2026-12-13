@@ -290,8 +290,12 @@ internal fun rememberPredictiveBackMotion(
 
 /** Previews part of the close motion, then lets the existing exit transition finish it. */
 @Composable
-internal fun rememberOverlayBackProgress(visible: Boolean, onDismiss: () -> Unit): State<Float> {
-    val progress = remember { mutableFloatStateOf(0f) }
+internal fun rememberOverlayBackProgress(
+    visible: Boolean,
+    route: Any? = null,
+    onDismiss: () -> Unit,
+): State<Float> {
+    val progress = remember(route) { mutableFloatStateOf(0f) }
     val dismiss by rememberUpdatedState(onDismiss)
     LaunchedEffect(visible) {
         if (visible) progress.floatValue = 0f

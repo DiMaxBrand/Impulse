@@ -1,6 +1,5 @@
 package eu.siacs.conversations.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -106,7 +105,8 @@ fun LiquidConversationsSearchHost(
         textFieldState.clearText()
         searchOpen = false
     }
-    BackHandler(enabled = searchOpen) { close() }
+    val searchBack = rememberOverlayBackProgress(searchOpen, onDismiss = close)
+    val visibleProgress = { searchProgress.value * (1f - searchBack.value / 3f) }
 
     val submit: (String) -> Unit = { query ->
         val q = query.trim()
@@ -137,7 +137,7 @@ fun LiquidConversationsSearchHost(
             actions = actions,
             onSearch = { searchOpen = true },
             qrMenu = qrMenu,
-            searchProgress = { searchProgress.value },
+            searchProgress = { visibleProgress() },
             onSearchBounds = { pillBounds = it },
             modifier = Modifier.align(Alignment.TopCenter)
                 .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars),
@@ -147,10 +147,10 @@ fun LiquidConversationsSearchHost(
         // Derived, so this only changes when the container appears or is gone. Reading the animated
         // value directly here would rebuild this whole function, the chat list inside it included,
         // on every frame of the animation: that was most of the stutter when opening the search.
-        val showSearch by remember { derivedStateOf { searchOpen || searchProgress.value > 0.001f } }
+        val showSearch by remember { derivedStateOf { searchOpen || visibleProgress() > 0.001f } }
         if (showSearch) {
             LiquidMorphContainer(
-                progressX = { searchProgress.value },
+                progressX = { visibleProgress() },
                 from = { pillBounds.translate(-origin) },
                 // The pill grows down and out to fill the screen from where it is.
                 target = { overlay, _ ->
@@ -180,7 +180,7 @@ fun LiquidConversationsSearchHost(
                     // What the pill looked like, fading out as the container opens.
                     Row(
                         Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 18.dp)
-                            .graphicsLayer { alpha = 1f - (searchProgress.value * 3f).coerceIn(0f, 1f) },
+                            .graphicsLayer { alpha = 1f - (visibleProgress() * 3f).coerceIn(0f, 1f) },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
@@ -199,7 +199,7 @@ fun LiquidConversationsSearchHost(
                     // The search itself, fading in.
                     Column(
                         Modifier.fillMaxSize()
-                            .graphicsLayer { alpha = ((searchProgress.value - 0.25f) / 0.5f).coerceIn(0f, 1f) },
+                            .graphicsLayer { alpha = ((visibleProgress() - 0.25f) / 0.5f).coerceIn(0f, 1f) },
                     ) {
                         SearchInputRow(textFieldState, focusRequester, onBack = close, onSubmit = submit)
                         HorizontalDivider()

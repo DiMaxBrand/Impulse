@@ -122,7 +122,7 @@ internal fun SearchScreen(
         animationSpec = spring(stiffness = 1600f, dampingRatio = 1.0f),
         label = "search_scrim",
     )
-    androidx.activity.compose.BackHandler(enabled = pickerOpen) { pickerOpen = false }
+    val scopeBack = rememberOverlayBackProgress(pickerOpen) { pickerOpen = false }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (focusOnStart) runCatching { focus.requestFocus() } }
 
@@ -172,9 +172,9 @@ internal fun SearchScreen(
                     ResultList(state, onOpen = onShowInChat, onLongPress = { sheetFor = it })
                 }
                 if (scrim > 0f) {
-                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)))
+                    Box(Modifier.fillMaxSize().predictiveScrim(scopeBack).background(Color.Black.copy(alpha = scrim)))
                 }
-                ScopePickerCard(state, scopes, pickerOpen, onDismiss = { pickerOpen = false })
+                ScopePickerCard(state, scopes, pickerOpen, scopeBack, onDismiss = { pickerOpen = false })
             }
         }
     }
@@ -238,6 +238,7 @@ private fun SharedTransitionScope.ScopePickerCard(
     state: SearchUiState,
     scopes: () -> List<SearchScope>,
     visible: Boolean,
+    backProgress: androidx.compose.runtime.State<Float>,
     onDismiss: () -> Unit,
 ) {
     AnimatedVisibility(visible = visible, enter = EnterTransition.None, exit = ExitTransition.None) {
@@ -254,6 +255,7 @@ private fun SharedTransitionScope.ScopePickerCard(
                 modifier = Modifier
                     .padding(horizontal = 24.dp, vertical = 48.dp)
                     .fillMaxWidth()
+                    .predictiveOverlayMotion(backProgress)
                     .sharedBounds(
                         rememberSharedContentState("search_scope"),
                         animatedVisibilityScope = this@AnimatedVisibility,

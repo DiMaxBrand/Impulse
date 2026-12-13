@@ -2,7 +2,6 @@ package eu.siacs.conversations.ui
 
 import android.content.SharedPreferences
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.graphics.graphicsLayer
@@ -369,6 +368,7 @@ private fun SharedTransitionScope.PickerSource(
 private fun SharedTransitionScope.PickerCard(
     key: String,
     visible: Boolean,
+    backProgress: androidx.compose.runtime.State<Float>,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -386,6 +386,7 @@ private fun SharedTransitionScope.PickerCard(
                 modifier = Modifier
                     .padding(horizontal = 24.dp)
                     .fillMaxWidth()
+                    .predictiveOverlayMotion(backProgress)
                     .sharedBounds(
                         rememberSharedContentState(key),
                         animatedVisibilityScope = this@AnimatedVisibility,
@@ -435,7 +436,7 @@ private fun MainPage(
         animationSpec = spring(stiffness = 1600f, dampingRatio = 1.0f),
         label = "appearance_scrim",
     )
-    BackHandler(enabled = openPicker != null) { openPicker = null }
+    val pickerBack = rememberOverlayBackProgress(openPicker != null) { openPicker = null }
 
     SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
@@ -600,10 +601,10 @@ private fun MainPage(
             }
 
             if (scrim > 0f) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrim)))
+                Box(Modifier.fillMaxSize().predictiveScrim(pickerBack).background(Color.Black.copy(alpha = scrim)))
             }
 
-            StyleCard(egg, glassHost, openPicker == "style", { openPicker = null }) {
+            StyleCard(egg, glassHost, openPicker == "style", pickerBack, { openPicker = null }) {
               androidx.compose.runtime.CompositionLocalProvider(LocalEggFrac provides { egg.frac.value }) {
                 StylePickerContent(
                     current = InterfaceStyle.of(s.interfaceStyle.value),
@@ -615,7 +616,7 @@ private fun MainPage(
                 }
               }
             }
-            PickerCard("predictive_back", openPicker == "predictive_back", { openPicker = null }) {
+            PickerCard("predictive_back", openPicker == "predictive_back", pickerBack, { openPicker = null }) {
                 Column(Modifier.padding(vertical = 16.dp)) {
                     Text(
                         stringResource(R.string.predictive_back_style_title),
@@ -640,14 +641,14 @@ private fun MainPage(
                     }
                 }
             }
-            PickerCard("accent", openPicker == "accent", { openPicker = null }) {
+            PickerCard("accent", openPicker == "accent", pickerBack, { openPicker = null }) {
                 AccentPickerContent(s.accentSeed.value) { seed ->
                     s.accentSeed.set(seed)
                     openPicker = null
                     onAccentChanged(seed)
                 }
             }
-            PickerCard("quick_action", openPicker == "quick_action", { openPicker = null }) {
+            PickerCard("quick_action", openPicker == "quick_action", pickerBack, { openPicker = null }) {
                 Column(Modifier.padding(vertical = 16.dp)) {
                     Text(
                         stringResource(R.string.choose_quick_action),
@@ -677,7 +678,7 @@ private fun MainPage(
 @Composable
 private fun StylePickerContent(current: InterfaceStyle, onEgg: () -> Unit, onPick: (InterfaceStyle) -> Unit) {
     var info by remember { mutableStateOf<InterfaceStyle?>(null) }
-    BackHandler(enabled = info != null) { info = null }
+    val infoBack = rememberOverlayBackProgress(info != null) { info = null }
     // Inner SharedTransitionLayout: the options list <-> an option's info page, as on the update
     // channel picker.
     SharedTransitionLayout {
@@ -692,7 +693,9 @@ private fun StylePickerContent(current: InterfaceStyle, onEgg: () -> Unit, onPic
             if (style == null) {
                 StyleList(current, onPick, onInfo = { info = it }, onEgg = onEgg, animatedContentScope = this)
             } else {
-                StyleInfoPage(style, onBack = { info = null }, animatedContentScope = this)
+                Box(Modifier.predictiveOverlayMotion(infoBack)) {
+                    StyleInfoPage(style, onBack = { info = null }, animatedContentScope = this@AnimatedContent)
+                }
             }
         }
     }
@@ -1151,6 +1154,7 @@ private fun SharedTransitionScope.StyleCard(
     egg: StyleEgg,
     host: eu.siacs.conversations.ui.glass.GlassHost?,
     visible: Boolean,
+    backProgress: androidx.compose.runtime.State<Float>,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -1178,6 +1182,7 @@ private fun SharedTransitionScope.StyleCard(
                 modifier = Modifier
                     .padding(horizontal = 24.dp)
                     .fillMaxWidth()
+                    .predictiveOverlayMotion(backProgress)
                     .sharedBounds(
                         rememberSharedContentState("style"),
                         animatedVisibilityScope = this@AnimatedVisibility,

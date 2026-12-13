@@ -129,6 +129,15 @@ fun UpdatesScreen(
     }
 
     // Scrim animates independently of the shared-element transition
+    val channelBack = rememberOverlayBackProgress(channelPickerVisible, route = Pair(infoChannel, transitionChoice)) {
+        when {
+            transitionChoice != null -> transitionChoice = null
+            infoChannel != null -> infoChannel = null
+            else -> channelPickerVisible = false
+        }
+    }
+    val intervalBack = rememberOverlayBackProgress(intervalPickerVisible) { intervalPickerVisible = false }
+    val autoOffBack = rememberOverlayBackProgress(autoOffVisible) { autoOffVisible = false }
     val scrimAlpha by animateFloatAsState(
         targetValue = if (channelPickerVisible || intervalPickerVisible || autoOffVisible) 0.32f else 0f,
         animationSpec = spring(stiffness = 1600f, dampingRatio = 1.0f),
@@ -488,6 +497,7 @@ fun UpdatesScreen(
                         modifier = Modifier
                             .padding(horizontal = 24.dp)
                             .fillMaxWidth()
+                            .predictiveOverlayMotion(channelBack)
                             .sharedBounds(
                                 rememberSharedContentState("channel_picker"),
                                 animatedVisibilityScope = this@AnimatedVisibility,
@@ -594,6 +604,7 @@ fun UpdatesScreen(
                         modifier = Modifier
                             .padding(horizontal = 24.dp)
                             .fillMaxWidth()
+                            .predictiveOverlayMotion(intervalBack)
                             .sharedBounds(
                                 rememberSharedContentState("interval_picker"),
                                 animatedVisibilityScope = this@AnimatedVisibility,
@@ -644,6 +655,7 @@ fun UpdatesScreen(
                         modifier = Modifier
                             .padding(horizontal = 24.dp)
                             .fillMaxWidth()
+                            .predictiveOverlayMotion(autoOffBack)
                             .sharedBounds(
                                 rememberSharedContentState("auto_off_card"),
                                 animatedVisibilityScope = this@AnimatedVisibility,
@@ -672,13 +684,6 @@ fun UpdatesScreen(
                 }
             }
         }
-    }
-
-    androidx.activity.compose.BackHandler(enabled = intervalPickerVisible) {
-        intervalPickerVisible = false
-    }
-    androidx.activity.compose.BackHandler(enabled = autoOffVisible) {
-        autoOffVisible = false
     }
 
     // Download-progress UI (the sheet) is no longer rendered inline here -- it's the shared

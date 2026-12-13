@@ -1,6 +1,5 @@
 package eu.siacs.conversations.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -116,7 +115,7 @@ internal fun AttachCardOverlay(state: ConversationScreenState, listener: Convers
     }
     // The nested picker is a distinct layer: it closes before the attachment card starts its
     // predictive collapse, matching ordinary Back behaviour.
-    BackHandler(enabled = open && state.replyStatusPickerVisible.value) {
+    val statusBack = rememberOverlayBackProgress(open && state.replyStatusPickerVisible.value) {
         state.replyStatusPickerVisible.value = false
     }
     PredictiveBackHandler(enabled = open && !state.replyStatusPickerVisible.value) { backEvents ->
@@ -295,6 +294,9 @@ internal fun AttachCardOverlay(state: ConversationScreenState, listener: Convers
                         contentColor = onContainer,
                         shape = RoundedCornerShape(20.dp),
                         modifier = Modifier.fillMaxWidth().height(statusHeight)
+                            .then(if (state.replyStatusPickerVisible.value) {
+                                Modifier.predictiveOverlayMotion(statusBack, androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f))
+                            } else Modifier)
                             .onGloballyPositioned {
                                 val bounds = it.boundsInWindow()
                                 state.replyStatusAnchor.value = bounds

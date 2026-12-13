@@ -66,7 +66,7 @@ internal fun TrackItemOverlay(
     onDismiss: () -> Unit,
     onSend: (kind: String, titleEn: String, titleRu: String, checkNow: Boolean) -> Unit,
 ) {
-    val trackBack = rememberOverlayBackProgress(visible, onDismiss)
+    val trackBack = rememberOverlayBackProgress(visible, onDismiss = onDismiss)
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(spring(stiffness = 1600f)),
