@@ -33,10 +33,10 @@ internal class RoomDetailsHost {
             ImpulseExpressiveTheme {
                 val current = room
                 ProfileDetailsLayout(current?.name, current?.avatarKey, avatar, onAvatar, onBack,
-                    allowPredictive = !editing) { titleAlpha ->
+                    allowPredictive = !editing) { titleAlpha, nameModifier ->
                     if (current != null) {
                         Column(Modifier.fillMaxWidth()) {
-                            RoomDetailsHeading(current.name, current.type, current.connectionStatus, titleAlpha)
+                            RoomDetailsHeading(current.name, current.type, current.connectionStatus, titleAlpha, nameModifier)
                             AndroidView(factory = { controls }, modifier = Modifier.fillMaxWidth())
                         }
                     }
@@ -47,9 +47,9 @@ internal class RoomDetailsHost {
 }
 
 @androidx.compose.runtime.Composable
-private fun RoomDetailsHeading(name: String, type: String, connectionStatus: String, alpha: Float) {
+private fun RoomDetailsHeading(name: String, type: String, connectionStatus: String, alpha: Float, nameModifier: Modifier) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp)) {
-        Text(name, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha))
+        Text(name, modifier = nameModifier, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha))
         Text(type, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(connectionStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

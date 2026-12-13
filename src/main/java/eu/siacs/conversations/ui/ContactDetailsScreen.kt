@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -66,6 +67,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import kotlin.math.roundToInt
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -119,8 +127,8 @@ fun ContactDetailsScreen(state: ContactDetailsState, actions: ContactDetailsActi
         loadAvatar = { actions.avatar(1024) },
         onAvatar = actions::onAvatar,
         onBack = actions::onBack,
-    ) { titleAlpha ->
-        if (ui != null) DetailsBody(ui, state, actions, titleAlpha)
+    ) { titleAlpha, nameModifier ->
+        if (ui != null) DetailsBody(ui, state, actions, titleAlpha, nameModifier)
     }
 }
 
@@ -132,7 +140,7 @@ internal fun ProfileDetailsLayout(
     onAvatar: () -> Unit,
     onBack: () -> Unit,
     allowPredictive: Boolean = true,
-    body: @Composable (Float) -> Unit,
+    body: @Composable (Float, Modifier) -> Unit,
 ) {
     val glass = rememberLiquidGlassEnabled()
     val density = LocalDensity.current
@@ -146,6 +154,16 @@ internal fun ProfileDetailsLayout(
         val rect = activity?.intent?.getParcelableExtra<RectF>("profile_back_avatar")
         rect?.takeUnless { it.isEmpty }?.let { Rect(it.left, it.top, it.right, it.bottom) }
     }
+    val nameTarget = remember(activity) {
+        @Suppress("DEPRECATION")
+        activity?.intent?.getParcelableExtra<RectF>("profile_back_name")?.takeUnless { it.isEmpty }
+            ?.let { Rect(it.left, it.top, it.right, it.bottom) }
+    }
+    var rootOrigin by remember { mutableStateOf(Offset.Zero) }
+    var bodyName by remember { mutableStateOf<Rect?>(null) }
+    var toolbarName by remember { mutableStateOf<Rect?>(null) }
+    var flightName by remember { mutableStateOf<Rect?>(null) }
+    var flightStartsInToolbar by remember { mutableStateOf(false) }
     val window = activity?.window
     var backActive by remember { mutableStateOf(false) }
     var backProgress by remember { mutableFloatStateOf(0f) }
@@ -171,6 +189,10 @@ internal fun ProfileDetailsLayout(
                     activity?.setTranslucent(true)
                     originY = event.touchY
                     backScroll = scroll.value.toFloat()
+                    flightStartsInToolbar = toolbarName?.let { toolbar ->
+                        bodyName?.let { body -> body.isEmpty || body.top <= toolbar.bottom } ?: true
+                    } ?: false
+                    flightName = if (flightStartsInToolbar) toolbarName else bodyName
                     backDirection = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
                     backActive = true
                 }
@@ -251,7 +273,7 @@ internal fun ProfileDetailsLayout(
     val tilt = rememberTilt(glass)
 
     BoxWithConstraints(
-        Modifier.fillMaxSize().nestedScroll(connection),
+        Modifier.fillMaxSize().onGloballyPositioned { rootOrigin = it.positionInWindow() }.nestedScroll(connection),
     ) {
         val width = with(density) { maxWidth.toPx() }
         val statusTop = WindowInsets.statusBars.getTop(density).toFloat()
@@ -317,6 +339,7 @@ internal fun ProfileDetailsLayout(
         val detailsLayer = Modifier.fillMaxSize().graphicsLayer {
             if (backActive) applyBackPageMotion(backStyle, backProgress, backDirection, backVertical, backCommit, backWindowShape)
         }
+        val movingName = backActive && nameTarget != null && flightName?.isEmpty == false
         Box(detailsLayer) {
             Box(Modifier.fillMaxSize().layerBackdrop(backdrop).background(MaterialTheme.colorScheme.surface)) {
                 if (name != null) {
@@ -324,7 +347,10 @@ internal fun ProfileDetailsLayout(
                         .graphicsLayer { translationY = bodyShift }) {
                         Spacer(Modifier.height(with(density) { bigHeight.toDp() }))
                         val mergeProgress = ((s - metrics.toCircle) / (metrics.toCamera - metrics.toCircle)).coerceIn(0f, 1f)
-                        body(profileTitleAlphas(mergeProgress).first)
+                        body(
+                            if (movingName) 0f else profileTitleAlphas(mergeProgress).first,
+                            Modifier.onGloballyPositioned { if (!backActive) bodyName = it.boundsInWindow() },
+                        )
                         Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars).height(40.dp))
                     }
                     val barProgress = ((s - metrics.toCircle) / (metrics.toCamera - metrics.toCircle)).coerceIn(0f, 1f)
@@ -336,7 +362,8 @@ internal fun ProfileDetailsLayout(
                     }
                 }
             }
-            TopBar(name.orEmpty(), s, metrics, glass, glassStack, onBack)
+            TopBar(name.orEmpty(), s, metrics, glass, glassStack, onBack, movingName,
+                Modifier.onGloballyPositioned { if (!backActive) toolbarName = it.boundsInWindow() })
         }
         if (backActive && name != null) {
             ProfileHeader(
@@ -347,9 +374,30 @@ internal fun ProfileDetailsLayout(
                 metrics = metrics,
                 glass = glass,
                 tilt = tilt,
-                destination = target,
+                destination = target?.translate(-rootOrigin),
                 travel = travel,
                 onClick = {},
+            )
+        }
+        if (movingName && name != null) {
+            val from = requireNotNull(flightName).translate(-rootOrigin)
+            val to = requireNotNull(nameTarget).translate(-rootOrigin)
+            val textProgress = backProgress + (1f - backProgress) * backCommit
+            val startSize = if (flightStartsInToolbar) 22f else 28f
+            val size = (startSize + (16f - startSize) * textProgress).sp
+            Text(
+                name,
+                modifier = Modifier.offset {
+                    IntOffset(
+                        (from.left + (to.left - from.left) * textProgress).roundToInt(),
+                        (from.top + (to.top - from.top) * textProgress).roundToInt(),
+                    )
+                }.width(with(density) {
+                    (from.width + (to.width - from.width) * textProgress).coerceAtLeast(1f).toDp()
+                }).clearAndSetSemantics {},
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = size, lineHeight = size * 1.2f),
+                maxLines = if (flightStartsInToolbar || textProgress > 0.5f) 1 else 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -387,6 +435,8 @@ private fun TopBar(
     glass: Boolean,
     glassStack: eu.siacs.conversations.ui.glass.GlassStack,
     onBack: () -> Unit,
+    hideTitle: Boolean,
+    nameModifier: Modifier,
 ) {
     val p = ((scroll - metrics.toCircle) / (metrics.toCamera - metrics.toCircle)).coerceIn(0f, 1f)
     Box(Modifier.fillMaxSize()) {
@@ -414,7 +464,7 @@ private fun TopBar(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).graphicsAlpha(profileTitleAlphas(p).second),
+                modifier = Modifier.weight(1f).then(nameModifier).graphicsAlpha(if (hideTitle) 0f else profileTitleAlphas(p).second),
             )
         }
     }
@@ -425,7 +475,7 @@ private fun Modifier.graphicsAlpha(alpha: Float): Modifier = this.alpha(alpha)
 // ─── Body ────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun DetailsBody(ui: ContactDetailsUi, state: ContactDetailsState, actions: ContactDetailsActions, titleAlpha: Float) {
+private fun DetailsBody(ui: ContactDetailsUi, state: ContactDetailsState, actions: ContactDetailsActions, titleAlpha: Float, nameModifier: Modifier) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -434,6 +484,7 @@ private fun DetailsBody(ui: ContactDetailsUi, state: ContactDetailsState, action
         Column(Modifier.fillMaxWidth().padding(top = 4.dp).graphicsAlpha(titleAlpha), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 ui.name,
+                modifier = nameModifier,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,

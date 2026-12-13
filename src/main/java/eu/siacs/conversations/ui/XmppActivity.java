@@ -746,11 +746,12 @@ public abstract class XmppActivity extends ActionBarActivity {
     }
 
     public void switchToContactDetails(Contact contact, String messageFingerprint) {
-        switchToContactDetails(contact, messageFingerprint, null);
+        switchToContactDetails(contact, messageFingerprint, null, null);
     }
 
     public void switchToContactDetails(
-            Contact contact, String messageFingerprint, android.graphics.RectF avatarBounds) {
+            Contact contact, String messageFingerprint, android.graphics.RectF avatarBounds,
+            android.graphics.RectF nameBounds) {
         if (contact.isSelf() && messageFingerprint == null) {
             // "Details" of yourself (the Saved messages chat's title, its row in the chat list): your account, on the
             // accounts screen, not a contact card with "add to contacts".
@@ -767,6 +768,7 @@ public abstract class XmppActivity extends ActionBarActivity {
         intent.putExtra("contact", contact.getAddress().toString());
         intent.putExtra("fingerprint", messageFingerprint);
         intent.putExtra("profile_back_avatar", avatarBounds);
+        intent.putExtra("profile_back_name", nameBounds);
         startActivity(intent);
     }
 

@@ -1,6 +1,5 @@
 package eu.siacs.conversations.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -67,7 +66,7 @@ internal fun TrackItemOverlay(
     onDismiss: () -> Unit,
     onSend: (kind: String, titleEn: String, titleRu: String, checkNow: Boolean) -> Unit,
 ) {
-    BackHandler(enabled = visible, onBack = onDismiss)
+    val trackBack = rememberOverlayBackProgress(visible, onDismiss)
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(spring(stiffness = 1600f)),
@@ -76,7 +75,6 @@ internal fun TrackItemOverlay(
         Box(
             modifier =
                 Modifier.fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.32f))
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() },
@@ -84,6 +82,7 @@ internal fun TrackItemOverlay(
                     ),
             contentAlignment = Alignment.Center,
         ) {
+            Box(Modifier.matchParentSize().predictiveScrim(trackBack).background(Color.Black.copy(alpha = 0.32f)))
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -93,6 +92,7 @@ internal fun TrackItemOverlay(
                 modifier =
                     Modifier.padding(horizontal = 24.dp)
                         .fillMaxWidth()
+                        .predictiveOverlayMotion(trackBack, TransformOrigin(0.1f, 1f))
                         .animateEnterExit(
                             enter =
                                 scaleIn(

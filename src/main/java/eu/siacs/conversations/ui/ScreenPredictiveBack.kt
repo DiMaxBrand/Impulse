@@ -287,3 +287,47 @@ internal fun rememberPredictiveBackMotion(
         if (active) applyBackPageMotion(style, progress, direction, vertical, commit, shape)
     }
 }
+
+/** Previews part of the close motion, then lets the existing exit transition finish it. */
+@Composable
+internal fun rememberOverlayBackProgress(visible: Boolean, onDismiss: () -> Unit): State<Float> {
+    val progress = remember { mutableFloatStateOf(0f) }
+    val dismiss by rememberUpdatedState(onDismiss)
+    LaunchedEffect(visible) {
+        if (visible) progress.floatValue = 0f
+    }
+    PredictiveBackHandler(enabled = visible) { events ->
+        try {
+            events.collect { event ->
+                if (AppearanceState.fullEffects) {
+                    progress.floatValue = smoothBackProgress(progress.floatValue, event.progress)
+                }
+            }
+            dismiss()
+        } catch (_: CancellationException) {
+            try {
+                animate(progress.floatValue, 0f, animationSpec = spring(dampingRatio = 1f, stiffness = 650f)) { value, _ ->
+                    progress.floatValue = value
+                }
+            } finally {
+                progress.floatValue = 0f
+            }
+        }
+    }
+    return progress
+}
+
+internal fun Modifier.predictiveOverlayMotion(
+    progress: State<Float>,
+    anchor: TransformOrigin = TransformOrigin.Center,
+): Modifier = graphicsLayer {
+    val amount = progress.value
+    transformOrigin = anchor
+    scaleX = 1f - 0.10f * amount
+    scaleY = scaleX
+    alpha = 1f - 0.15f * amount
+}
+
+internal fun Modifier.predictiveScrim(progress: State<Float>): Modifier = graphicsLayer {
+    alpha = 1f - 0.55f * progress.value
+}

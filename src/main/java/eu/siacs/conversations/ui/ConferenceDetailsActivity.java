@@ -111,16 +111,17 @@ public class ConferenceDetailsActivity extends XmppActivity
             };
 
     public static void open(final Activity activity, final Conversation conversation) {
-        open(activity, conversation, null);
+        open(activity, conversation, null, null);
     }
 
     public static void open(
             final Activity activity, final Conversation conversation,
-            final android.graphics.RectF avatarBounds) {
+            final android.graphics.RectF avatarBounds, final android.graphics.RectF nameBounds) {
         Intent intent = new Intent(activity, ConferenceDetailsActivity.class);
         intent.setAction(ConferenceDetailsActivity.ACTION_VIEW_MUC);
         intent.putExtra("uuid", conversation.getUuid());
         intent.putExtra("profile_back_avatar", avatarBounds);
+        intent.putExtra("profile_back_name", nameBounds);
         activity.startActivity(intent);
     }
 

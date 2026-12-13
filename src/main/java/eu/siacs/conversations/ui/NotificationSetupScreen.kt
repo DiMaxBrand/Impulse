@@ -5,7 +5,6 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -208,7 +207,7 @@ fun NotificationSetupScreen(
     // Whether tapping Done should finish immediately, or expand into a warning card first --
     // true only when at least one permission the call screen actually depends on is missing.
     var showSkipWarning by remember { mutableStateOf(false) }
-    BackHandler(enabled = showSkipWarning) { showSkipWarning = false }
+    val warningBack = rememberOverlayBackProgress(showSkipWarning) { showSkipWarning = false }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -521,6 +520,7 @@ fun NotificationSetupScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .predictiveScrim(warningBack)
                         .background(Color.Black.copy(alpha = scrimAlpha)),
                 )
             }
@@ -546,6 +546,7 @@ fun NotificationSetupScreen(
                         tonalElevation = 6.dp,
                         shadowElevation = 8.dp,
                         modifier = Modifier
+                            .predictiveOverlayMotion(warningBack, androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f))
                             .sharedBounds(
                                 rememberSharedContentState("doneButtonOrWarning"),
                                 animatedVisibilityScope = this@AnimatedVisibility,

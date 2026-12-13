@@ -395,7 +395,7 @@ internal fun ProfileHeader(
             .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
             .size(wDp, hDp)
             .graphicsLayer {
-                alpha = if (p2 >= 1f) 0f else 1f - ((travel - 0.94f) / 0.06f).coerceIn(0f, 1f)
+                alpha = if (p2 >= 1f && travel == 0f) 0f else 1f
             }
             .clip(RoundedCornerShape(topStart = with(density) { topCorner.toDp() }, topEnd = with(density) { topCorner.toDp() },
                 bottomEnd = with(density) { bottomCorner.toDp() }, bottomStart = with(density) { bottomCorner.toDp() }))

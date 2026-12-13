@@ -1753,10 +1753,13 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         val avatarBounds = ChatNavigationMotion.targetAvatarBounds?.takeUnless { it.isEmpty }?.let {
             android.graphics.RectF(it.left, it.top, it.right, it.bottom)
         }
+        val nameBounds = ChatNavigationMotion.targetNameBounds?.takeUnless { it.isEmpty }?.let {
+            android.graphics.RectF(it.left, it.top, it.right, it.bottom)
+        }
         if (c.getMode() == Conversational.MODE_SINGLE) {
-            requireXmppActivity().switchToContactDetails(c.getContact(), null, avatarBounds)
+            requireXmppActivity().switchToContactDetails(c.getContact(), null, avatarBounds, nameBounds)
         } else {
-            ConferenceDetailsActivity.open(requireActivity(), c, avatarBounds)
+            ConferenceDetailsActivity.open(requireActivity(), c, avatarBounds, nameBounds)
         }
     }
 

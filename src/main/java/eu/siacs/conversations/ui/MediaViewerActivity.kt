@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -595,7 +594,7 @@ private fun MediaViewerScreen(
         }
     }
 
-    BackHandler(enabled = saveCardExpanded) { saveCardExpanded = false }
+    val saveBack = rememberOverlayBackProgress(saveCardExpanded) { saveCardExpanded = false }
     // Same spring pairing StartConversationScreen's Invite row→card transform uses: more bounce
     // expanding out, a quicker settle collapsing back in.
     val saveBoundsTransform = BoundsTransform { _, _ ->
@@ -816,6 +815,7 @@ private fun MediaViewerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .predictiveScrim(saveBack)
                     .background(Color.Black.copy(alpha = saveScrimAlpha))
                     .clickable(
                         indication = null,
@@ -841,6 +841,7 @@ private fun MediaViewerScreen(
                 modifier = Modifier
                     .padding(horizontal = 24.dp)
                     .fillMaxWidth()
+                    .predictiveOverlayMotion(saveBack, androidx.compose.ui.graphics.TransformOrigin(0f, 1f))
                     .sharedBounds(
                         rememberSharedContentState("save_card"),
                         animatedVisibilityScope = this@AnimatedVisibility,

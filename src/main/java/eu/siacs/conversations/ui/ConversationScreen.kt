@@ -954,7 +954,7 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
         val pinned = state.pinnedMessages.value
         val bannerVisible = state.pinnedBannerVisible.value
         val overlayVisible = state.showPinnedMessagesOverlay.value && pinned.isNotEmpty()
-        BackHandler(enabled = overlayVisible) { state.showPinnedMessagesOverlay.value = false }
+        val pinnedBack = rememberOverlayBackProgress(overlayVisible) { state.showPinnedMessagesOverlay.value = false }
         // Scrim fades in/out independently of the container-transform below, same split the
         // update screen's own channel-picker overlay uses.
         val scrimAlpha by animateFloatAsState(
@@ -1228,6 +1228,7 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
         if (scrimAlpha > 0f) {
             Box(
                 modifier = Modifier.fillMaxSize()
+                    .predictiveScrim(pinnedBack)
                     .background(Color.Black.copy(alpha = scrimAlpha))
                     .clickable(
                         indication = null,
@@ -1248,7 +1249,7 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                     listener.onScrollToMessage(it)
                     state.showPinnedMessagesOverlay.value = false
                 },
-                modifier = Modifier.sharedBounds(
+                modifier = Modifier.predictiveOverlayMotion(pinnedBack, androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)).sharedBounds(
                     rememberSharedContentState("pinned_card"),
                     animatedVisibilityScope = this@AnimatedVisibility,
                     enter = fadeIn(spring(stiffness = 1600f, dampingRatio = 1.0f)),
@@ -1281,10 +1282,11 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
             animationSpec = spring(stiffness = 1600f, dampingRatio = 1.0f),
             label = "resent_scrim",
         )
-        BackHandler(enabled = resentVisible) { state.resentCardVisible.value = false }
+        val resentBack = rememberOverlayBackProgress(resentVisible) { state.resentCardVisible.value = false }
         if (resentScrim > 0f) {
             Box(
                 modifier = Modifier.fillMaxSize()
+                    .predictiveScrim(resentBack)
                     .background(Color.Black.copy(alpha = resentScrim))
                     .clickable(
                         indication = null,
@@ -1308,7 +1310,7 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                         state.resentCardVisible.value = false
                         resent?.getUuid()?.let { state.requestScrollToUuid.value = it }
                     },
-                    modifier = Modifier.sharedBounds(
+                    modifier = Modifier.predictiveOverlayMotion(resentBack, androidx.compose.ui.graphics.TransformOrigin(1f, 1f)).sharedBounds(
                         rememberSharedContentState("resent_card"),
                         animatedVisibilityScope = this@AnimatedVisibility,
                         enter = fadeIn(spring(stiffness = 1600f, dampingRatio = 1.0f)),

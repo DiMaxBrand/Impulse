@@ -1,6 +1,5 @@
 package eu.siacs.conversations.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.EnterTransition
@@ -193,8 +192,8 @@ private fun StartConversationScreen(
         }
     }
 
-    BackHandler(enabled = fabExpanded) { fabExpanded = false }
-    BackHandler(enabled = inviteExpanded) { inviteExpanded = false }
+    val addBack = rememberOverlayBackProgress(fabExpanded && !inviteExpanded) { fabExpanded = false }
+    val inviteBack = rememberOverlayBackProgress(inviteExpanded) { inviteExpanded = false }
 
     // Same spring pairing DeveloperOptionsActivity's version-picker row→card transform uses:
     // more bounce expanding out, a quicker settle collapsing back in.
@@ -259,7 +258,8 @@ private fun StartConversationScreen(
                     }
                 }
             },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+                .then(if (fabExpanded) Modifier.predictiveOverlayMotion(addBack, androidx.compose.ui.graphics.TransformOrigin(1f, 1f)) else Modifier),
         ) {
             if (showChannelDiscovery) {
                 FloatingActionButtonMenuItem(
@@ -346,6 +346,7 @@ private fun StartConversationScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .predictiveScrim(inviteBack)
                         .background(Color.Black.copy(alpha = inviteScrimAlpha))
                         .clickable(
                             indication = null,
@@ -370,6 +371,7 @@ private fun StartConversationScreen(
                     modifier = Modifier
                         .padding(horizontal = 24.dp)
                         .fillMaxWidth()
+                        .predictiveOverlayMotion(inviteBack, androidx.compose.ui.graphics.TransformOrigin(1f, 1f))
                         .sharedBounds(
                             rememberSharedContentState("invite_card"),
                             animatedVisibilityScope = this@AnimatedVisibility,
