@@ -69,9 +69,13 @@ class AddReactionDialogFragment : DialogFragment() {
 
     // Must be registered unconditionally before the fragment reaches CREATED -- a property
     // initializer runs at construction time, before any lifecycle callback, which satisfies that.
+    internal var fullPickerOpen = false
+        private set
+
     private val pickEmojiLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
+        fullPickerOpen = false
         if (result.resultCode == Activity.RESULT_OK) {
             val emoji = result.data?.getStringExtra(AddReactionActivity.EXTRA_PICKED_EMOJI)
             if (emoji != null) {
@@ -128,6 +132,7 @@ class AddReactionDialogFragment : DialogFragment() {
                             val options = androidx.core.app.ActivityOptionsCompat.makeScaleUpAnimation(
                                 this@apply, 0, 0, this@apply.width, this@apply.height,
                             )
+                            fullPickerOpen = true
                             pickEmojiLauncher.launch(AddReactionActivity.pickerIntent(activity), options)
                         },
                     )

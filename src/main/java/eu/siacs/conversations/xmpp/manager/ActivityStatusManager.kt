@@ -24,6 +24,8 @@ class ActivityStatusManager(private val service: XmppConnectionService, private 
     enum class Type(val wireName: String) {
         RECORDING_AUDIO("recording-audio"),
         RECORDING_VIDEO("recording-video"),
+        ATTACHMENT_MENU("attachment-menu"),
+        CHOOSING_REPLY_STATUS("choosing-reply-status"),
         CHOOSING_MEDIA("choosing-media"),
         CHOOSING_FILE("choosing-file"),
         CHOOSING_LOCATION("choosing-location"),
@@ -91,6 +93,20 @@ class ActivityStatusManager(private val service: XmppConnectionService, private 
         // responsive without turning the chat-state channel into a byte-level stream.
         private const val PROGRESS_STEP = 5
         private const val PROGRESS_MAX_SILENCE_MS = 2_000L
+
+        fun updateAttachmentMenu(conversation: Conversation, open: Boolean, replyStatus: Boolean) {
+            if (conversation.getMode() != Conversational.MODE_SINGLE || conversation.getContact().isSelf()) return
+            val manager = conversation.getAccount().getXmppConnection()
+                ?.getManager(ActivityStatusManager::class.java) ?: return
+            val current = manager.outgoing[conversation.getAddress().asBareJid()]?.type
+            val menuStatus = current == Type.ATTACHMENT_MENU || current == Type.CHOOSING_REPLY_STATUS
+            if (!open && menuStatus) {
+                manager.sendInternal(conversation, Type.CLEAR, null)
+            } else if (open && (current == null || menuStatus)) {
+                val type = if (replyStatus) Type.CHOOSING_REPLY_STATUS else Type.ATTACHMENT_MENU
+                if (type != current) manager.sendInternal(conversation, type, null)
+            }
+        }
 
         @JvmStatic
         fun send(conversation: Conversation, type: Type, progress: Int? = null) {

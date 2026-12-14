@@ -455,10 +455,18 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     override fun onStop() {
         super.onStop()
         state.sendLaunches.clear(keepGeometry = true)
+        onAttachmentMenuActivity(false, false)
         // pauseForBackground() fires a PAUSED transition; keep the handler registered until
         // after it runs so backgrounding mid-listen still sends a best-effort "paused" stanza.
-        AudioPlaybackController.pauseForBackground()
-        AudioPlaybackController.onTransition = null
+        val fullReactionPickerOpen =
+            (parentFragmentManager.findFragmentByTag(AddReactionDialogFragment.TAG) as? AddReactionDialogFragment)
+                ?.fullPickerOpen == true ||
+                (parentFragmentManager.findFragmentByTag(QuickReactionDialogFragment.TAG) as? QuickReactionDialogFragment)
+                    ?.fullPickerOpen == true
+        if (!fullReactionPickerOpen) {
+            AudioPlaybackController.pauseForBackground()
+            AudioPlaybackController.onTransition = null
+        }
         // Safety net for reInit()'s own save: this covers backgrounding the whole app (home
         // button, app switcher, screen off) without ever switching to a different conversation,
         // which reInit() never sees.
@@ -578,6 +586,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     fun reInit(conversation: Conversation, extras: Bundle) {
         val switchedConversation = this.conversation !== conversation
         if (switchedConversation) {
+            onAttachmentMenuActivity(false, false)
             // A draft in this recorder belongs to the previous chat.
             if (state.recordingState.value is RecordingUiState.Active) {
                 clearActivityStatus()
@@ -1388,9 +1397,12 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
             val activityType = when (attachment.type) {
                 Attachment.Type.RECORDING -> eu.siacs.conversations.xmpp.manager.ActivityStatusManager.Type.UPLOADING_AUDIO
                 Attachment.Type.IMAGE -> eu.siacs.conversations.xmpp.manager.ActivityStatusManager.Type.UPLOADING_PHOTO
-                Attachment.Type.FILE -> if (attachment.getMime()?.startsWith("video/") == true) {
-                    eu.siacs.conversations.xmpp.manager.ActivityStatusManager.Type.UPLOADING_VIDEO
-                } else eu.siacs.conversations.xmpp.manager.ActivityStatusManager.Type.UPLOADING_FILE
+                Attachment.Type.FILE -> when (attachment.getMime()?.substringBefore('/')) {
+                    "video" -> eu.siacs.conversations.xmpp.manager.ActivityStatusManager.Type.UPLOADING_VIDEO
+                    "image" -> eu.siacs.conversations.xmpp.manager.ActivityStatusManager.Type.UPLOADING_PHOTO
+                    "audio" -> eu.siacs.conversations.xmpp.manager.ActivityStatusManager.Type.UPLOADING_AUDIO
+                    else -> eu.siacs.conversations.xmpp.manager.ActivityStatusManager.Type.UPLOADING_FILE
+                }
                 Attachment.Type.LOCATION -> null
             }
             if (activityType != null) publishActivityStatus(activityType, 0)
@@ -1520,6 +1532,11 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         } else {
             false
         }
+    }
+
+    override fun onAttachmentMenuActivity(open: Boolean, replyStatus: Boolean) {
+        val chat = conversation ?: return
+        eu.siacs.conversations.xmpp.manager.ActivityStatusManager.updateAttachmentMenu(chat, open, replyStatus)
     }
 
     override fun onAttachImage() {

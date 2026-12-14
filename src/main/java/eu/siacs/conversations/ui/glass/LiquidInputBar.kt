@@ -116,6 +116,10 @@ fun LiquidInputBar(
         }
     }
     val attachMenu = rememberLiquidMenuState()
+    val replyOpen = state.replyStatusPickerVisible.value
+    LaunchedEffect(conversation, attachMenu.open, replyOpen) {
+        listener.onAttachmentMenuActivity(attachMenu.open || replyOpen, replyOpen)
+    }
     LaunchedEffect(state.replyStatusChoiceEpoch.intValue) {
         if (state.replyStatusChoiceEpoch.intValue > 0) attachMenu.open = false
     }

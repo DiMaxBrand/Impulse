@@ -330,6 +330,7 @@ interface ConversationScreenListener {
 
     suspend fun onScheduleMessage(at: Long, voice: Boolean = false): Boolean = false
 
+    fun onAttachmentMenuActivity(open: Boolean, replyStatus: Boolean) {}
     fun onAttachImage()
 
     fun onTakePhoto()
@@ -1262,6 +1263,13 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
             )
         }
         // The Material layout's attach card, grown out of the paperclip.
+        if (!glass) {
+            val menuOpen = state.attachCardOpen.value
+            val replyOpen = state.replyStatusPickerVisible.value
+            LaunchedEffect(conversation, menuOpen, replyOpen) {
+                listener.onAttachmentMenuActivity(menuOpen || replyOpen, replyOpen)
+            }
+        }
         AttachCardOverlay(state, listener)
         ReplyStatusOverlay(state, listener, if (glass) replyStatusGlass else null)
         SendLaunchOverlay(state.sendLaunches, if (glass) glassStack else null)
@@ -2524,7 +2532,46 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
         }
 
     val peerReplyStatus = rememberReplyStatus(conversation, false)
-    val showReplyIndicator = isTyping || peerActivity != null || peerReplyStatus != null
+    val newest = state.messages.value.lastOrNull()
+    val newestUuid = newest?.getUuid()
+    var pendingActivity by remember(conversation?.getUuid()) { mutableStateOf<PendingActivityHandoff?>(null) }
+    var completedHandoff by remember(conversation?.getUuid()) { mutableStateOf<Pair<String, ActivityStatusManager.Status>?>(null) }
+    var consumedType by remember(conversation?.getUuid()) { mutableStateOf<ActivityStatusManager.Type?>(null) }
+    val waiting = pendingActivity
+    val newestIsLive = newest != null && newest.status == Message.STATUS_RECEIVED
+    val arriving = if (AppearanceState.fullEffects && !jumping && newestIsLive &&
+        newestUuid != null && waiting != null && newestUuid != waiting.previousUuid &&
+        waiting.activity.type.matchesIncoming(newest) &&
+        newest?.timeSent?.let { it >= waiting.previousTimestamp } == true
+    ) newestUuid to waiting.activity else null
+    SideEffect {
+        if (arriving != null) {
+            completedHandoff = arriving
+            consumedType = peerActivity?.type
+            pendingActivity = null
+        } else if (peerActivity == null || peerActivity.type != consumedType) {
+            consumedType = null
+            if (peerActivity?.type?.canHandOff() == true) {
+                pendingActivity = PendingActivityHandoff(
+                    peerActivity,
+                    waiting?.takeIf { it.activity.type == peerActivity.type }?.previousUuid ?: newestUuid,
+                    waiting?.takeIf { it.activity.type == peerActivity.type }?.previousTimestamp ?: newest?.timeSent ?: 0L,
+                )
+            } else if (peerActivity != null) {
+                pendingActivity = null
+            }
+        }
+    }
+    LaunchedEffect(conversation?.getUuid(), peerActivity?.type) {
+        if (peerActivity == null) {
+            delay(1_000)
+            pendingActivity = null
+        }
+    }
+    val handoff = arriving ?: completedHandoff
+    val visibleActivity = if (arriving != null) null else
+        peerActivity?.takeUnless { it.type == consumedType } ?: waiting?.activity
+    val showReplyIndicator = visibleActivity != null || isTyping || peerReplyStatus != null
 
     // EntityTime (XEP-0202) "it's late for them" indicator, ported from the old screen — shown
     // as a plain row at the bottom of the list (same slot as TypingBubble below), not its own
@@ -3160,7 +3207,7 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
             if (showReplyIndicator) {
                 item(key = "typing-indicator") {
                     when {
-                        peerActivity != null -> ActivityBubble(peerActivity, Modifier.animateItem().then(lift(scheduledRowCount)))
+                        visibleActivity != null -> ActivityBubble(visibleActivity, Modifier.animateItem().then(lift(scheduledRowCount)))
                         isTyping || peerReplyStatus == null -> TypingBubble(modifier = Modifier.animateItem().then(lift(scheduledRowCount)))
                         else -> Row(Modifier.animateItem().then(lift(scheduledRowCount)).padding(horizontal = 16.dp, vertical = 6.dp)) {
                             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
@@ -3198,7 +3245,11 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
                 val riskyVideoUpload = item is ChatItem.Msg &&
                     item.message.mimeType?.startsWith("video/") == true &&
                     item.message.transferable?.getStatus() == eu.siacs.conversations.entities.Transferable.STATUS_UPLOADING
-                val baseItemModifier = if (riskyVideoUpload || jumping || listScrolling || !rowAnimationsReady || state.requestScrollToUuid.value != null || state.sendLaunches.flights.isNotEmpty()) {
+                val arrivingStatus = handoff?.takeIf {
+                    item is ChatItem.Msg && item.message.getUuid() == it.first ||
+                        item is ChatItem.MediaGroup && item.messages.any { message -> message.getUuid() == it.first }
+                }?.second
+                val baseItemModifier = if (arrivingStatus != null || riskyVideoUpload || jumping || listScrolling || !rowAnimationsReady || state.requestScrollToUuid.value != null || state.sendLaunches.flights.isNotEmpty()) {
                     Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null)
                 } else {
                     Modifier.animateItem()
@@ -3210,7 +3261,7 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
                         DatePill(timestamp = item.timestamp, modifier = itemModifier)
                     is ChatItem.NewMessagesPill ->
                         NewMessagesPill(count = item.count, modifier = itemModifier)
-                    is ChatItem.Msg ->
+                    is ChatItem.Msg -> ActivityMessageHandoff(item.key, arrivingStatus, itemModifier) { rowModifier ->
                         MessageRow(
                             item = item,
                             legacyMessageLayout = legacyMessageLayout,
@@ -3233,9 +3284,10 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
                             },
                             isPendingRemoval = state.pendingRemovalUuids.contains(item.message.getUuid()),
                             launches = state.sendLaunches,
-                            modifier = itemModifier,
+                            modifier = rowModifier,
                         )
-                    is ChatItem.MediaGroup -> {
+                    }
+                    is ChatItem.MediaGroup -> ActivityMessageHandoff(item.key, arrivingStatus, itemModifier) { rowModifier ->
                         val groupUuids = item.messages.mapNotNull { it.getUuid() }
                         MediaGroupRow(
                             item = item,
@@ -3256,7 +3308,7 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
                                 }
                             },
                             onToggleSingle = onToggleSelected,
-                            modifier = itemModifier,
+                            modifier = rowModifier,
                         )
                     }
                 }
@@ -3549,6 +3601,55 @@ private fun TypingBubble(modifier: Modifier = Modifier) {
     }
 }
 
+private data class PendingActivityHandoff(
+    val activity: ActivityStatusManager.Status,
+    val previousUuid: String?,
+    val previousTimestamp: Long,
+)
+
+private fun ActivityStatusManager.Type.canHandOff() = isUpload() ||
+    this == ActivityStatusManager.Type.RECORDING_AUDIO || this == ActivityStatusManager.Type.RECORDING_VIDEO
+
+private fun ActivityStatusManager.Type.matchesIncoming(message: Message?): Boolean {
+    if (message?.isFileOrImage != true) return false
+    val category = message.mimeType?.substringBefore('/')
+    return when (this) {
+        ActivityStatusManager.Type.UPLOADING_AUDIO, ActivityStatusManager.Type.RECORDING_AUDIO -> category == "audio"
+        ActivityStatusManager.Type.UPLOADING_VIDEO, ActivityStatusManager.Type.RECORDING_VIDEO -> category == "video"
+        ActivityStatusManager.Type.UPLOADING_PHOTO -> category == "image"
+        ActivityStatusManager.Type.UPLOADING_FILE -> category !in setOf("audio", "video", "image")
+        else -> false
+    }
+}
+
+@Composable
+private fun ActivityMessageHandoff(
+    key: String,
+    activity: ActivityStatusManager.Status?,
+    modifier: Modifier,
+    content: @Composable (Modifier) -> Unit,
+) {
+    val startingActivity = remember(key) { activity }
+    if (startingActivity == null) {
+        content(modifier)
+        return
+    }
+    var showMessage by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key) { showMessage = true }
+    AnimatedContent(
+        targetState = showMessage,
+        modifier = modifier,
+        transitionSpec = {
+            (fadeIn(tween(220)) + slideInHorizontally { -minOf(it / 8, 48) })
+                .togetherWith(fadeOut(tween(160)) + slideOutHorizontally { minOf(it / 8, 48) })
+                .using(SizeTransform(clip = true) { _, _ -> tween(260) })
+        },
+        label = "activity_to_message",
+    ) { ready ->
+        if (ready) content(Modifier) else ActivityBubble(startingActivity)
+    }
+}
+
 /**
  * One compact, non-interactive recipient-side slot for all transient rich activities. The media
  * icon carries the meaning; only an upload spends horizontal room on the progress wave.
@@ -3639,6 +3740,8 @@ private fun ActivityStatusManager.Type.isUpload(): Boolean = when (this) {
 
 private fun activityIcon(type: ActivityStatusManager.Type): Int = when (type) {
     ActivityStatusManager.Type.RECORDING_VIDEO -> R.drawable.ic_videocam_24dp
+    ActivityStatusManager.Type.ATTACHMENT_MENU -> R.drawable.ic_attach_file_24dp
+    ActivityStatusManager.Type.CHOOSING_REPLY_STATUS -> R.drawable.ic_schedule_24dp
     ActivityStatusManager.Type.CHOOSING_MEDIA -> R.drawable.ic_image_24dp
     ActivityStatusManager.Type.CHOOSING_FILE -> R.drawable.ic_attach_file_24dp
     ActivityStatusManager.Type.CHOOSING_LOCATION -> R.drawable.ic_location_pin_24dp

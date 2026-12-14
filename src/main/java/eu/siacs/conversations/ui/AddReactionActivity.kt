@@ -30,6 +30,13 @@ class AddReactionActivity : XmppActivity() {
         binding.emojiPicker.setOnEmojiPickedListener { emojiViewItem -> onEmojiPicked(emojiViewItem.emoji) }
     }
 
+    override fun onStop() {
+        if (!isFinishing && !isChangingConfigurations) {
+            AudioPlaybackController.pauseForBackground()
+        }
+        super.onStop()
+    }
+
     private fun onEmojiPicked(emoji: String) {
         if (getIntent()?.getBooleanExtra(EXTRA_PICK_ONLY, false) == true) {
             setResult(RESULT_OK, Intent().putExtra(EXTRA_PICKED_EMOJI, emoji))
