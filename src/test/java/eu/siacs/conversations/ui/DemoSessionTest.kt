@@ -4,8 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], manifest = Config.NONE, application = android.app.Application::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
 class DemoSessionTest {
     @Test fun sessionSurvivesBackendReconnectionAndCanBeCleared() {
         DemoMemory.clear()
