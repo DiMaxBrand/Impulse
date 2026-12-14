@@ -1,6 +1,9 @@
 package eu.siacs.conversations.ui
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.animation.core.TargetBasedAnimation
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.runtime.mutableStateOf
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -40,20 +43,21 @@ class SendLaunchTest {
 
     @Test fun rapidSendPreservesCurrentVisualPositionsAndOldFlightCannotCancelNewOne() {
         val state = SendLaunchState()
-        state.rows["old"] = Rect(0f, 500f, 200f, 560f)
+        val tops = mutableStateOf(mapOf<Any, Float>("old" to 500f))
+        state.rowTops = tops
         state.enqueue("first", "chat", composer, "one", false)
         val first = state.flights.single()
-        state.rows["old"] = Rect(0f, 440f, 200f, 500f)
+        tops.value = mapOf("old" to 440f)
         assertEquals(60f, state.offset("old"), 0f)
         state.enqueue("second", "chat", composer, "two", false)
-        state.rows["old"] = Rect(0f, 380f, 200f, 440f)
+        tops.value = mapOf("old" to 380f)
         assertEquals(120f, state.offset("old"), 0f)
         state.finish(first)
         assertTrue(state.contains("second"))
         assertEquals(120f, state.offset("old"), 0f)
         state.clear()
         assertTrue(state.flights.isEmpty())
-        assertTrue(state.rows.isEmpty())
+        assertEquals(Rect.Zero, state.textOrigin)
         assertEquals(0f, state.offset("old"), 0f)
     }
 
@@ -68,17 +72,53 @@ class SendLaunchTest {
         assertEquals(1, state.flights.size)
     }
 
-    @Test fun composerClearsOnceWhenTheFlightStartsAndEachQueuedSendGetsANewCaptureEpoch() {
-        val state = SendLaunchState()
-        var clears = 0
-        assertTrue(state.enqueue("one", "chat", composer, "one", false) { clears++ })
-        val first = state.flights.single()
-        assertEquals(1, state.composerCaptureEpoch)
-        state.start(first)
-        state.start(first)
-        assertEquals(1, clears)
-        assertTrue(state.enqueue("two", "chat", composer, "two", false))
-        assertEquals(2, state.composerCaptureEpoch)
+    @Test fun expressiveSpringCarriesComposerAndVoiceTimerToTheSameExactRow() {
+        val spring = TargetBasedAnimation(SendLaunchMotion.expressiveSpring, Float.VectorConverter, 0f, 1f)
+        for (source in listOf(composer, Rect(40f, 710f, 83f, 729f))) {
+            assertRect(source, SendLaunchMotion.expressiveRect(source, bubble, 0f))
+            for (frame in 0..120) {
+                val progress = spring.getValueFromNanos(spring.durationNanos * frame / 120)
+                val rect = SendLaunchMotion.expressiveRect(source, bubble, progress)
+                assertTrue(rect.width.isFinite() && rect.width > 0f)
+                assertTrue(rect.height.isFinite() && rect.height > 0f)
+                // Expressive travels straight to its own bubble without the Glass wobble.
+                assertEquals(source.center.x + (bubble.center.x - source.center.x) * progress, rect.center.x, 0.001f)
+                if (frame == 120) assertRect(bubble, rect)
+            }
+        }
+    }
+
+    @Test fun sentDraftIsClearedEvenIfTheRowNeverAppearsAndCancellationLeavesTheNextDraftAlone() {
+        val state = ConversationScreenState()
+        state.sendLaunches.textOrigin = composer
+        state.setInput("  one ")
+        state.onTextSent("one", "first", "chat", fullEffects = true)
+        assertEquals("", state.getInput())
+        val first = state.sendLaunches.flights.single()
+        assertEquals(0f, state.sendLaunches.hintAlpha(), 0f)
+        assertEquals("one", first.sourceText)
+        state.setInput("two")
+        state.onTextSent("two", "second", "chat", fullEffects = true)
+        assertEquals(listOf("one", "two"), state.sendLaunches.flights.map { it.sourceText })
+        state.setInput("three")
+        state.sendLaunches.finish(first)
+        state.sendLaunches.clear()
+        assertEquals(1f, state.sendLaunches.hintAlpha(), 0f)
+        assertEquals("three", state.getInput())
+    }
+
+    @Test fun noMotionMissingGeometryAndAStaleCallbackNeverLaunch() {
+        val state = ConversationScreenState()
+        state.setInput("one")
+        state.onTextSent("one", "first", "chat", fullEffects = true)
+        assertEquals("", state.getInput())
+        state.sendLaunches.textOrigin = composer
+        state.setInput("two")
+        state.onTextSent("one", "first", "chat", fullEffects = true)
+        assertEquals("two", state.getInput())
+        state.onTextSent("two", "second", "chat", fullEffects = false)
+        assertEquals("", state.getInput())
+        assertTrue(state.sendLaunches.flights.isEmpty())
     }
 
     private fun assertRect(expected: Rect, actual: Rect) {

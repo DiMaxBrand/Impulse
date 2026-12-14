@@ -171,7 +171,6 @@ import eu.siacs.conversations.ui.glass.LiquidGlassStyle
 import eu.siacs.conversations.ui.glass.LiquidInputBar
 import eu.siacs.conversations.ui.glass.LiquidTopBar
 import eu.siacs.conversations.ui.glass.rememberGlassScrollMeter
-import eu.siacs.conversations.ui.glass.rememberGlassKeyboardMeter
 import eu.siacs.conversations.ui.glass.rememberGlassStack
 import eu.siacs.conversations.ui.glass.rememberLiquidMenuState
 import androidx.compose.ui.unit.dp
@@ -215,6 +214,8 @@ sealed class RecordingUiState {
 /** Observable state for the Compose conversation screen. */
 class ConversationScreenState {
     internal val sendLaunches = SendLaunchState()
+    // Bound only for the lifetime of the AndroidView in ComposerTextField.
+    internal var composerEditor: EditText? = null
     // neverEqualPolicy: Conversation is a mutable Java object — same reference after an
     // in-place status update looks equal to structuralEqualityPolicy, so Compose would skip
     // recomposition. neverEqualPolicy treats every write as a change.
@@ -314,6 +315,33 @@ class ConversationScreenState {
     }
 
     fun getInput(): String = inputText.value
+
+    /** Consume only the submitted draft. No animation callback ever mutates the editor. */
+    internal fun onTextSent(body: String, uuid: String?, chat: String?, fullEffects: Boolean) {
+        if (getInput().trim() != body) return
+        val editor = composerEditor?.takeIf { it.text.toString().trim() == body }
+        val origin = sendLaunches.textOrigin
+        if (fullEffects && correcting.value == null && !origin.isEmpty) {
+            sendLaunches.enqueue(uuid, chat, origin, body, voice = false, textPicture = editor?.captureSendText())
+        }
+        setInput("")
+        // Clear Android's Editable now as well, so the next IME event starts with an empty buffer.
+        // Its TextWatcher persists the change and clears the outgoing composing state.
+        editor?.text?.clear()
+    }
+
+    // The picker and the final submit must agree, even if the draft changed while it was open.
+    internal fun canSchedule(target: Conversation): Boolean =
+        target !is DemoConversation && correcting.value == null && replyingTo.value == null &&
+            eu.siacs.conversations.worker.ScheduledReminderWorker.canSchedule(target)
+
+    internal fun onReplyStatusChosen(code: String) {
+        if (code != "clear" && getInput() == "..." && correcting.value == null) setInput("")
+        replyStatusPickerVisible.value = false
+        attachCardOpen.value = false
+        // The floating Glass menu owns its own open state.
+        replyStatusChoiceEpoch.intValue++
+    }
 }
 
 /** Actions the screen delegates back to the hosting fragment. */
@@ -1162,8 +1190,6 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
             // the messages instead of being cut off by a bar it stands on). Each bar is only its
             // bubbles: no bar-shaped surface behind them.
             val density = LocalDensity.current
-            // Glass goes plain while the keyboard slides, so the keyboard opens smoothly.
-            rememberGlassKeyboardMeter()
             val keyboardVisible = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(density) > 0
             messageList(
                 // The meter flips the glass to its cheap look while the list flies past.
@@ -2440,7 +2466,6 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
         onDispose { store.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val rememberLiquidGlassForJump = rememberLiquidGlassEnabled()
-    val trackSendGeometry = rememberLiquidGlassForJump && AppearanceState.fullEffects
     // Compute items in composable scope, not in derivedStateOf. derivedStateOf suppresses
     // recomposition when the result is structurally equal — same Message instances produce equal
     // ChatItem.Msg wrappers, so in-place status changes (sent→delivered→read) would be invisible.
@@ -2485,6 +2510,7 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
     val items = jumpWindow ?: fullItems
     val jumping = jumpWindow != null
     val listState = androidx.compose.runtime.key(conversation?.getUuid()) { rememberLazyListState() }
+    if (AppearanceState.fullEffects) TrackSendRows(state.sendLaunches, listState)
     var rowAnimationsReady by remember(conversation?.getUuid()) { mutableStateOf(false) }
     var navigationEpoch by remember(conversation?.getUuid()) { mutableIntStateOf(0) }
     val listScrolling by remember(listState) { androidx.compose.runtime.derivedStateOf { listState.isScrollInProgress } }
@@ -2977,15 +3003,18 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
     }
     val launchIds = state.sendLaunches.flights.map { it.uuid }
     val draggingMessages by listState.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(draggingMessages, jumping) {
-        if (draggingMessages || jumping) state.sendLaunches.clear(keepGeometry = true)
-    }
-    LaunchedEffect(launchIds, newestKey, conversation?.getUuid()) {
+    LaunchedEffect(launchIds, newestKey, conversation?.getUuid(), draggingMessages, jumping) {
+        if (draggingMessages || jumping) {
+            state.sendLaunches.clear(keepGeometry = true)
+            return@LaunchedEffect
+        }
         for (flight in state.sendLaunches.flights.toList()) {
             if (flight.conversation != conversation?.getUuid()) {
                 state.sendLaunches.finish(flight)
                 continue
             }
+            // A rapid second send changes launchIds. Do not reposition the first row again.
+            if (flight.prepared) continue
             val visible = kotlinx.coroutines.withTimeoutOrNull(300) {
                 snapshotFlow { listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == flight.uuid } }
                     .first { it != null }
@@ -2995,7 +3024,7 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
                 state.sendLaunches.finish(flight)
                 continue
             }
-            if (!jumping && state.requestScrollToUuid.value == null &&
+            if (state.requestScrollToUuid.value == null &&
                 hasPositioned.value && listState.firstVisibleItemIndex <= 2 &&
                 state.sendLaunches.flights.none { it.splitReserved }) {
                 listState.scrollToItem(0)
@@ -3003,8 +3032,8 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
             }
             val current = latestItems.value
             val index = current.indexOfFirst { it.key == flight.uuid }
-            val above = index >= 0 && current.drop(index + 1).any { it is ChatItem.Msg || it is ChatItem.MediaGroup }
-            val below = index > 0 && current.take(index).any { it is ChatItem.Msg || it is ChatItem.MediaGroup }
+            val above = index >= 0 && current.subList(index + 1, current.size).any { it is ChatItem.Msg || it is ChatItem.MediaGroup }
+            val below = index > 0 && current.subList(0, index).any { it is ChatItem.Msg || it is ChatItem.MediaGroup }
             if (above && below && !flight.splitReserved) {
                 val height = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == flight.uuid }?.size ?: visible.size
                 // reverseLayout: scrolling positively moves rows down. Native insertion
@@ -3255,7 +3284,7 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
                     Modifier.animateItem()
                 }
                 val itemModifier = baseItemModifier.then(lift(rowsBelowMessages + index))
-                    .then(if (trackSendGeometry) launchRowModifier(state.sendLaunches, item.key) else Modifier)
+                    .then(launchRowModifier(state.sendLaunches, item.key))
                 when (item) {
                     is ChatItem.DatePill ->
                         DatePill(timestamp = item.timestamp, modifier = itemModifier)
@@ -8635,9 +8664,7 @@ private fun RecordingBar(state: ConversationScreenState, recording: RecordingUiS
                 Icon(painterResource(R.drawable.ic_send_24dp), stringResource(R.string.send_message))
             }
         }
-        if (available && conversation != null &&
-            eu.siacs.conversations.worker.ScheduledReminderWorker.canSchedule(conversation)
-        ) {
+        if (available && conversation != null && state.canSchedule(conversation)) {
             SendLaterGesture(
                 identity = conversation.getUuid(),
                 selfChat = conversation.withSelf(),
@@ -8840,6 +8867,9 @@ private fun InputBar(state: ConversationScreenState, listener: ConversationScree
                     state = state,
                     listener = listener,
                     text = text,
+                    modifier = Modifier.onGloballyPositioned {
+                        state.sendLaunches.textOrigin = it.boundsInWindow(clipBounds = false)
+                    },
                     hintText =
                         if (correcting) stringResource(R.string.send_corrected_message)
                         else conversation?.let { UIHelper.getMessageHint(context, it) }
@@ -8860,9 +8890,6 @@ private fun InputBar(state: ConversationScreenState, listener: ConversationScree
                     label = "sendCorner",
                 )
             val showMic = !hasText && !correcting && !hasAttachments
-            val canScheduleReminder = (hasText || hasAttachments) && !correcting &&
-                state.replyingTo.value == null && conversation != null &&
-                eu.siacs.conversations.worker.ScheduledReminderWorker.canSchedule(conversation)
             val sendButton: @Composable (Modifier, Float) -> Unit = { gesture, buttonAlpha ->
             FilledIconButton(
                 onClick = {
@@ -8977,7 +9004,7 @@ private fun InputBar(state: ConversationScreenState, listener: ConversationScree
                 }
             }
             }
-            if (canScheduleReminder && conversation != null) {
+            if ((hasText || hasAttachments) && conversation != null && state.canSchedule(conversation)) {
                 SendLaterGesture(
                     identity = conversation.getUuid(),
                     selfChat = conversation.withSelf(),
@@ -9057,12 +9084,14 @@ internal fun ComposerTextField(
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+                    .graphicsLayer { alpha = state.sendLaunches.hintAlpha() },
             )
         }
         AndroidView(
             factory = { ctx ->
                 EditText(ctx).apply {
+                    state.composerEditor = this
                     customSelectionActionModeCallback = formattingAction(this) { showFormattingDialog(it) }
                     background = null
                     setPadding(0, 0, 0, 0)
@@ -9130,6 +9159,9 @@ internal fun ComposerTextField(
                         }
                     })
                 }
+            },
+            onRelease = { editor ->
+                if (state.composerEditor === editor) state.composerEditor = null
             },
             update = { editText ->
                 editText.isEnabled = enabled

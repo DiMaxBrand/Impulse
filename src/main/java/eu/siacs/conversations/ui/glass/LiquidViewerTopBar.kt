@@ -194,10 +194,12 @@ private fun LiquidViewerTopBarBody(
 
         // Call becomes share...
         LiquidGlassButton(onClick = onShare, glass = glass, style = LiquidGlassStyle.Bar, modifier = Modifier.size(BubbleSize)) {
-            SwapIcon(R.drawable.ic_call_24dp, R.drawable.ic_share_24dp, enter)
+            SwapIcon(R.drawable.ic_call_24dp, R.drawable.ic_share_24dp, stringResource(R.string.share), enter)
         }
         // ...and video becomes download.
-        downloadBubble(glass) { SwapIcon(R.drawable.ic_videocam_24dp, R.drawable.ic_download_24dp, enter) }
+        downloadBubble(glass) {
+            SwapIcon(R.drawable.ic_videocam_24dp, R.drawable.ic_download_24dp, stringResource(R.string.save), enter)
+        }
 
         // The three dots stay; they open the viewer's own menu.
         val dots: @Composable BoxScope.() -> Unit = {
@@ -224,7 +226,7 @@ private fun LiquidViewerTopBarBody(
 
 /** One icon turning into another as [enter] goes from 0 to 1. */
 @Composable
-private fun SwapIcon(from: Int, to: Int, enter: () -> Float) {
+private fun SwapIcon(from: Int, to: Int, description: String, enter: () -> Float) {
     val tint = MaterialTheme.colorScheme.onSurface
     Icon(
         painter = painterResource(from),
@@ -237,7 +239,7 @@ private fun SwapIcon(from: Int, to: Int, enter: () -> Float) {
     )
     Icon(
         painter = painterResource(to),
-        contentDescription = null,
+        contentDescription = description,
         tint = tint,
         modifier = Modifier.graphicsLayer {
             alpha = enter().coerceIn(0f, 1f)

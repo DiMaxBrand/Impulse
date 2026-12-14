@@ -54,22 +54,20 @@ private class DemoChatActions(
     private fun remove(message: Message) { session.remove(chat, message); refresh() }
     override fun onBackPressed() = back()
     override fun onSendTextMessage(body: String) {
-        if (body.isBlank()) return
+        if (body.isBlank() || state.getInput().trim() != body) return
         val editing = state.correcting.value
-        var launch = false
-        if (editing != null) {
+        val sent = if (editing != null) {
             editing.pendingMorphFromBody = editing.body
             editing.setBody(body)
             editing.putEdited(editing.getUuid(), editing.serverMsgId)
             editing.replaceUuid(java.util.UUID.randomUUID().toString())
+            editing
         } else {
             val message = session.send(chat, body)
             state.replyingTo.value?.getUuid()?.let(message::setRepliedTo)
-            if (LiquidGlass.enabled(context) && AppearanceState.fullEffects) {
-                launch = state.sendLaunches.enqueue(message.getUuid(), chat.getUuid(), state.sendLaunches.textOrigin, body, false) { state.setInput("") }
-            }
+            message
         }
-        if (!launch) state.setInput("")
+        state.onTextSent(body, sent.getUuid(), chat.getUuid(), AppearanceState.fullEffects)
         state.correcting.value = null
         state.replyingTo.value = null
         if (chat.demoStatuses[true]?.clearOnSend == true) chat.demoStatuses.remove(true)
@@ -81,8 +79,7 @@ private class DemoChatActions(
             val now = System.currentTimeMillis()
             chat.demoStatuses[true] = ReplyStatuses.Status(code, now, now + ReplyStatuses.TTL_MS, clearOnSend)
         }
-        state.replyStatusPickerVisible.value = false
-        state.attachCardOpen.value = false
+        state.onReplyStatusChosen(code)
         refresh()
     }
     override fun onDeleteMessage(message: Message) = remove(message)

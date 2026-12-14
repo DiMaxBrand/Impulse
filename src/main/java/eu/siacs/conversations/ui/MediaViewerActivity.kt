@@ -103,6 +103,7 @@ import eu.siacs.conversations.ui.glass.rememberLiquidMenuState
 import eu.siacs.conversations.ui.glass.rememberMergingGlass
 import eu.siacs.conversations.ui.util.ShareUtil
 import eu.siacs.conversations.ui.util.ViewUtil
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -206,7 +207,13 @@ class MediaViewerActivity : XmppActivity() {
                         },
                         onOpenExternally = { message ->
                             val file = xmppConnectionService.fileBackend.getFile(message)
-                            if (file.exists()) ViewUtil.view(this@MediaViewerActivity, file, message.getUuid() ?: "")
+                            if (!message.isDeleted && !mediaTransferInProgress(message.transferable?.getStatus()) &&
+                                file.hasLocalVideoData()) {
+                                ViewStatusManager.onVideoPlayTapped(xmppConnectionService, message)
+                                ViewUtil.view(this@MediaViewerActivity, file, message.getUuid() ?: "")
+                            } else {
+                                Toast.makeText(this@MediaViewerActivity, R.string.error_file_not_found, Toast.LENGTH_SHORT).show()
+                            }
                         },
                         onDeleteForEveryone = { message -> retractMessage(message) },
                         onDeleteForMyself = { message -> deleteMessageLocally(message) },
@@ -354,6 +361,31 @@ class MediaViewerActivity : XmppActivity() {
 
 private const val WINDOW_BATCH = 12
 private const val VIEWER_IMAGE_SIZE_PX = 1600
+
+internal fun mediaTransferInProgress(status: Int?): Boolean = when (status) {
+    Transferable.STATUS_CHECKING, Transferable.STATUS_COMPRESSING,
+    Transferable.STATUS_UPLOADING, Transferable.STATUS_DOWNLOADING -> true
+    else -> false
+}
+
+internal fun File.hasLocalVideoData(): Boolean = isFile && canRead() && length() > 0L
+
+/** A playable video can have no decodable preview. Check the file independently of thumbnail IO. */
+@Composable
+private fun rememberLocalVideo(service: XmppConnectionService, message: Message, revision: Int): Boolean? {
+    // The transfer mutates on the same Message instance. Observe the viewer's revision, but
+    // only repeat the file check when eligibility or the actual file changes.
+    val transferring = remember(message, revision) { mediaTransferInProgress(message.transferable?.getStatus()) }
+    if (message.mimeType?.startsWith("video/") != true || transferring) return null
+    if (message.isDeleted) return false
+    val available = remember(message.getUuid(), message.relativeFilePath) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(available) {
+        available.value = withContext(Dispatchers.IO) {
+            service.fileBackend.getFile(message).hasLocalVideoData()
+        }
+    }
+    return available.value
+}
 
 /** Prefers the conversation's own live in-memory Message over a fresh database read. A DB read
  * (databaseBackend.getMessages*()) always constructs a brand-new Message object with no
@@ -526,6 +558,7 @@ private fun MediaViewerScreen(
     }
 
     val currentMessage = items.getOrNull(pagerState.currentPage) ?: startMessage
+    val localVideo = rememberLocalVideo(service, currentMessage, revision)
     // A "batch" of 1 (a lone bubble, not a grid tile) never counts as being "in the batch" —
     // there's nothing distinct from whole-history to show for a single photo.
     val inBatch = batchUuids.size > 1 && currentMessage.getUuid() in batchUuids
@@ -618,10 +651,7 @@ private fun MediaViewerScreen(
                 service = service,
                 message = items[page],
                 revision = revision,
-                onOpenExternally = onOpenExternally,
                 onTap = { chromeVisible = !chromeVisible },
-                // The glass viewer draws its own (glass) play button over the pager, below.
-                showPlayButton = !glass,
             )
         }
         androidx.compose.animation.AnimatedVisibility(
@@ -700,25 +730,20 @@ private fun MediaViewerScreen(
                 },
             )
         }
-        if (glass) {
-            // The glass play button for a video, over the photo (not inside the pager, which is
-            // what the glass looks through). Hidden while the pages are being swiped.
-            val videoNow = currentMessage.mimeType?.startsWith("video/") == true
-            val uploadingNow = currentMessage.transferable?.getStatus() == Transferable.STATUS_UPLOADING
-            androidx.compose.animation.AnimatedVisibility(
-                visible = videoNow && !uploadingNow && !pagerState.isScrollInProgress,
-                enter = fadeIn() + scaleIn(initialScale = 0.5f, animationSpec = spring(dampingRatio = 0.5f, stiffness = 380f)),
-                exit = fadeOut(),
-                modifier = Modifier.align(Alignment.Center),
-            ) {
+        // Both styles sit above the pager. A thumbnail failure must never hide Play or
+        // put a spinner beneath it. A fading control cannot open the next page by mistake.
+        val canPlay = localVideo == true && !pagerState.isScrollInProgress
+        androidx.compose.animation.AnimatedVisibility(
+            visible = canPlay,
+            enter = fadeIn() + scaleIn(initialScale = 0.5f, animationSpec = spring(dampingRatio = 0.5f, stiffness = 380f)),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            val play = { onOpenExternally(currentMessage) }
+            if (glass) {
                 LiquidGlassButton(
-                    onClick = {
-                        // Starts the view-status timer (duration + 5s) right before handing
-                        // off -- see ViewStatusManager.onVideoPlayTapped's own doc for why
-                        // this tap is the only real signal available for video.
-                        ViewStatusManager.onVideoPlayTapped(service, currentMessage)
-                        onOpenExternally(currentMessage)
-                    },
+                    onClick = play,
+                    enabled = canPlay,
                     glass = glassStack,
                     surfaceColor = Color.Transparent,
                     modifier = Modifier.size(78.dp),
@@ -726,13 +751,29 @@ private fun MediaViewerScreen(
                     eu.siacs.conversations.ui.glass.InkRegion {
                         Icon(
                             painter = painterResource(R.drawable.ic_play_arrow_24dp),
-                            contentDescription = null,
+                            contentDescription = stringResource(R.string.play_video),
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(38.dp),
                         )
                     }
                 }
+            } else {
+                Box(
+                    Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
+                        .clickable(enabled = canPlay, role = androidx.compose.ui.semantics.Role.Button, onClick = play),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(painterResource(R.drawable.ic_play_arrow_24dp), stringResource(R.string.play_video),
+                        tint = Color.White, modifier = Modifier.size(30.dp))
+                }
             }
+        }
+        if (localVideo == false && !pagerState.isScrollInProgress) {
+            Text(stringResource(R.string.error_file_not_found), color = Color.White,
+                modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.7f), CircleShape)
+                    .padding(horizontal = 16.dp, vertical = 8.dp))
+        }
+        if (glass) {
             LiquidViewerMenuOverlay(
                 menu = topMenu,
                 glass = glassStack,
@@ -998,14 +1039,15 @@ private fun MediaViewerPage(
     service: XmppConnectionService,
     message: Message,
     revision: Int,
-    onOpenExternally: (Message) -> Unit,
     onTap: () -> Unit,
-    showPlayButton: Boolean = true,
 ) {
     val uuid = message.getUuid()
     val isVideo = message.mimeType?.startsWith("video/") == true
     val bitmapState = remember(uuid) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(uuid) {
+    val transferStatus = message.transferable?.getStatus()
+    val downloading = transferStatus == Transferable.STATUS_DOWNLOADING
+    LaunchedEffect(uuid, downloading, message.relativeFilePath) {
+        if (downloading) return@LaunchedEffect
         val bm = withContext(Dispatchers.IO) {
             try {
                 service.fileBackend.getThumbnail(message, VIEWER_IMAGE_SIZE_PX, false, false)
@@ -1023,9 +1065,8 @@ private fun MediaViewerPage(
     // from "no bitmap yet" — otherwise this page would look finished the whole time it's uploading,
     // same bug the grid cell had.
     val transferable = message.transferable
-    val transferableProgress = remember(revision) { transferable?.getProgress() }
-    val uploading = transferable?.getStatus() == Transferable.STATUS_UPLOADING
-    val downloading = transferable?.getStatus() == Transferable.STATUS_DOWNLOADING
+    val transferableProgress = remember(uuid, revision) { transferable?.getProgress() }
+    val transferring = mediaTransferInProgress(transferStatus)
     val animatedProgress by animateFloatAsState(
         targetValue = (transferableProgress ?: 0) / 100f,
         animationSpec = tween(durationMillis = 300),
@@ -1040,32 +1081,7 @@ private fun MediaViewerPage(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().zoomable(zoomableState, onClick = { onTap() }),
             )
-            if (isVideo && !uploading && showPlayButton) {
-                // Inline playback isn't built for the full-screen viewer yet — tapping the play
-                // affordance falls back to the same external handoff other file types still use.
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .clickable {
-                            // Starts the view-status timer (duration + 5s) right before handing
-                            // off -- see ViewStatusManager.onVideoPlayTapped's own doc for why
-                            // this tap is the only real signal available for video.
-                            ViewStatusManager.onVideoPlayTapped(service, message)
-                            onOpenExternally(message)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_play_arrow_24dp),
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
-            }
-            if (uploading) {
+            if (transferring) {
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
                 if ((transferableProgress ?: 0) > 0) {
                     CircularWavyProgressIndicator(progress = { animatedProgress }, color = Color.White)
@@ -1073,7 +1089,9 @@ private fun MediaViewerPage(
                     CircularWavyProgressIndicator(color = Color.White)
                 }
             }
-        } else if (downloading && (transferableProgress ?: 0) > 0) {
+        } else if (isVideo && !transferring) {
+            Box(Modifier.fillMaxSize().clickable(onClick = onTap))
+        } else if (transferring && (transferableProgress ?: 0) > 0) {
             CircularWavyProgressIndicator(progress = { animatedProgress }, color = Color.White)
         } else {
             CircularWavyProgressIndicator(color = Color.White)

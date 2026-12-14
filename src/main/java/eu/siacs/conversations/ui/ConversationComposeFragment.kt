@@ -887,9 +887,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         val draft = state.getInput()
         val staged = state.attachments.toList()
         val worker = eu.siacs.conversations.worker.ScheduledReminderWorker.Companion
-        if (!worker.canSchedule(target) ||
-            state.correcting.value != null || state.replyingTo.value != null
-        ) return false
+        if (!state.canSchedule(target)) return false
         if (target.nextEncryption == Message.ENCRYPTION_AXOLOTL &&
             trustKeysIfNeeded(target) {}
         ) return false
@@ -952,11 +950,11 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
 
     override fun onSendTextMessage(body: String) {
         val c = conversation ?: return
-        if (body.isBlank()) return
+        if (body.isBlank() || state.getInput().trim() != body) return
         val service = getXmppConnectionService() ?: return
         when (c.nextEncryption) {
             Message.ENCRYPTION_AXOLOTL -> {
-                if (trustKeysIfNeeded(c) { onSendTextMessage(body) }) return
+                if (trustKeysIfNeeded(c) { if (conversation === c) onSendTextMessage(body) }) return
             }
             Message.ENCRYPTION_PGP -> {
                 // OpenPGP sending is not wired into the Compose screen yet.
@@ -992,21 +990,14 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
             }
             message.setRepliedTo(replyId)
         }
-        val canLaunchFromComposer = correcting == null && LiquidGlass.enabled(requireContext()) && AppearanceState.fullEffects
-        val launchFromComposer = if (canLaunchFromComposer) {
-            state.sendLaunches.enqueue(message.getUuid(), c.getUuid(), state.sendLaunches.textOrigin, body, false) {
-                // Keep the real typed field visible until its frozen visual copy begins moving.
-                // The identity check prevents an old launch clearing a new conversation's draft.
-                if (conversation === c) state.setInput("")
-            }
-        } else false
         service.sendMessage(message)
+        state.onTextSent(body, message.getUuid(), c.getUuid(), AppearanceState.fullEffects)
+        if (state.composerEditor == null && state.getInput().isEmpty()) onInputChanged("")
         c.getAccount().xmppConnection
             .getManager(eu.siacs.conversations.xmpp.manager.ReplyStatusManager::class.java)
             ?.clearAfterSend(c.getAddress())
         state.replyingTo.value = null
         state.correcting.value = null
-        if (!launchFromComposer) state.setInput("")
         refreshMessages()
         markRead()
     }
@@ -1065,10 +1056,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
             .getManager(eu.siacs.conversations.xmpp.manager.ReplyStatusManager::class.java)
             ?.send(c.getAddress(), code, clearOnSend) ?: false
         if (sent) {
-            if (code != "clear" && state.getInput() == "..." && state.correcting.value == null) state.setInput("")
-            state.replyStatusPickerVisible.value = false
-            state.attachCardOpen.value = false
-            state.replyStatusChoiceEpoch.intValue++
+            state.onReplyStatusChosen(code)
             // Explicitly invalidate both composer implementations after the manager persists
             // the local status. This also covers hosts whose backdrop/menu composition is not
             // observing the ReplyStatuses snapshot map while its menu is open.
@@ -1102,7 +1090,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         // An early second tap is ignored: keep the microphone and recording session alive.
         if (!VoiceRecordingPolicy.canSend(duration)) return
         val launchOrigin = state.sendLaunches.voiceOrigin
-        val launchTimer = java.lang.String.format(java.util.Locale.ROOT, "%02d:%02d", duration / 60_000, duration / 1000 % 60)
+        val launchTimer = recordingTimerText(duration)
         stopRecordingPreview()
         pauseActiveRecording()
         conversation?.let {
@@ -1418,12 +1406,12 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
                         service.attachImageToConversation(c, attachment.uri, attachment.mime, replyId)
                     else -> service.attachFileToConversation(c, attachment.uri, attachment.mime, replyId,
                         if (attachment.type == Attachment.Type.RECORDING && voiceOrigin != null &&
-                            LiquidGlass.enabled(context) && AppearanceState.fullEffects) {
+                            AppearanceState.fullEffects) {
                             java.util.function.Consumer { prepared ->
                                 // Preparation is asynchronous. Never infer identity from whichever
                                 // message happens to be newest, and never carry a flight into a new chat.
                                 ContextCompat.getMainExecutor(context).execute {
-                                    if (conversation === c && isResumed && AppearanceState.fullEffects && LiquidGlass.enabled(context)) {
+                                    if (conversation === c && isResumed && AppearanceState.fullEffects) {
                                         state.sendLaunches.enqueue(prepared.getUuid(), c.getUuid(), voiceOrigin, voiceTimer, true)
                                     }
                                 }

@@ -59,9 +59,15 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceAtMost
@@ -170,8 +176,7 @@ fun LiquidGlassButton(
                     val level = ink.level.value
                     colorControls(glassBrightness(level), glassContrast(level) * style.contrast, style.saturation)
                     if (style.vibrancy) vibrancy()
-                    // Blurs out while the list flies past, refracts less while the keyboard moves
-                    // (both eased, never off): see GlassPerformance.
+                    // Calm glass eases in extra blur on fast scrolling.
                     glassBlur(style.blur.toPx())
                     glassLensEased(style.lensHeight.toPx(), style.lensAmount.toPx(), style.chromaticAberration)
                 },
@@ -349,9 +354,11 @@ fun LiquidToggle(
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val dragWidth = with(density) { 20f.dp.toPx() }
     val animationScope = rememberCoroutineScope()
+    val currentSelection by rememberUpdatedState(selected)
+    val currentOnSelect by rememberUpdatedState(onSelect)
     var didDrag by remember { mutableStateOf(false) }
     var fraction by remember { mutableFloatStateOf(if (selected()) 1f else 0f) }
-    val dampedDragAnimation = remember(animationScope) {
+    val dampedDragAnimation = remember(animationScope, isLtr, dragWidth) {
         DampedDragAnimation(
             animationScope = animationScope,
             initialValue = fraction,
@@ -363,11 +370,11 @@ fun LiquidToggle(
             onDragStopped = {
                 if (didDrag) {
                     fraction = if (targetValue >= 0.5f) 1f else 0f
-                    onSelect(fraction == 1f)
+                    currentOnSelect(fraction == 1f)
                     didDrag = false
                 } else {
-                    fraction = if (selected()) 0f else 1f
-                    onSelect(fraction == 1f)
+                    fraction = if (currentSelection()) 0f else 1f
+                    currentOnSelect(fraction == 1f)
                 }
             },
             onDrag = { _, dragAmount ->
@@ -397,7 +404,14 @@ fun LiquidToggle(
 
     val trackBackdrop = rememberLayerBackdrop()
 
-    Box(modifier, contentAlignment = Alignment.CenterStart) {
+    Box(modifier.semantics {
+        role = Role.Switch
+        toggleableState = ToggleableState(selected())
+        onClick {
+            onSelect(!selected())
+            true
+        }
+    }, contentAlignment = Alignment.CenterStart) {
         Box(
             Modifier
                 .layerBackdrop(trackBackdrop)
@@ -414,7 +428,6 @@ fun LiquidToggle(
                         if (isLtr) lerp(padding, padding + dragWidth, dampedDragAnimation.value)
                         else lerp(-padding, -(padding + dragWidth), dampedDragAnimation.value)
                 }
-                .semantics { role = Role.Switch }
                 .then(dampedDragAnimation.modifier)
                 .drawBackdrop(
                     backdrop = rememberCombinedBackdrop(
@@ -462,6 +475,17 @@ fun LiquidToggle(
     }
 }
 
+/** Match Material's discrete slider ticks when a screen reader requests a new value. */
+internal fun sliderTarget(requested: Float, range: ClosedFloatingPointRange<Float>, steps: Int): Float? {
+    if (!requested.isFinite()) return null
+    val clamped = requested.coerceIn(range)
+    val span = range.endInclusive - range.start
+    if (steps == 0 || span == 0f) return clamped
+    val intervals = steps + 1
+    val index = ((clamped - range.start) * intervals / span).fastRoundToInt()
+    return (range.start + span * index / intervals).coerceIn(range)
+}
+
 /** The demo's `LiquidSlider`: a thumb that turns into a see-through lens over the track while held. */
 @Composable
 fun LiquidSlider(
@@ -471,18 +495,30 @@ fun LiquidSlider(
     visibilityThreshold: Float,
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
+    steps: Int = 0,
     accentColor: Color = MaterialTheme.colorScheme.primary,
     trackColor: Color = LiquidGlassDefaults.trackColor(),
 ) {
     val trackBackdrop = rememberLayerBackdrop()
 
-    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-        val trackWidth = constraints.maxWidth
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    BoxWithConstraints(modifier.fillMaxWidth().semantics {
+        progressBarRangeInfo = ProgressBarRangeInfo(value().coerceIn(valueRange), valueRange, steps)
+        setProgress { requested ->
+            val target = sliderTarget(requested, valueRange, steps)
+            if (target == null || value() == target) false
+            else {
+                currentOnValueChange(target)
+                true
+            }
+        }
+    }, contentAlignment = Alignment.CenterStart) {
+        val trackWidth = constraints.maxWidth.coerceAtLeast(1)
 
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
         val animationScope = rememberCoroutineScope()
         var didDrag by remember { mutableStateOf(false) }
-        val dampedDragAnimation = remember(animationScope) {
+        val dampedDragAnimation = remember(animationScope, trackWidth, isLtr, valueRange) {
             DampedDragAnimation(
                 animationScope = animationScope,
                 initialValue = value(),
@@ -494,7 +530,7 @@ fun LiquidSlider(
                 onDragStarted = { didDrag = false },
                 onDragStopped = {
                     if (didDrag) {
-                        onValueChange(targetValue)
+                        currentOnValueChange(targetValue)
                     }
                 },
                 onDrag = { _, dragAmount ->
@@ -504,7 +540,7 @@ fun LiquidSlider(
                     val delta = (valueRange.endInclusive - valueRange.start) * (dragAmount.x / trackWidth)
                     val next = (targetValue + if (isLtr) delta else -delta).coerceIn(valueRange)
                     updateValue(next)
-                    onValueChange(next)
+                    currentOnValueChange(next)
                 },
             )
         }
@@ -524,14 +560,14 @@ fun LiquidSlider(
                 Modifier
                     .clip(CircleShape)
                     .background(trackColor)
-                    .pointerInput(animationScope) {
+                    .pointerInput(dampedDragAnimation) {
                         detectTapGestures { position ->
                             val delta = (valueRange.endInclusive - valueRange.start) * (position.x / trackWidth)
                             val targetValue =
                                 (if (isLtr) valueRange.start + delta else valueRange.endInclusive - delta)
                                     .coerceIn(valueRange)
                             dampedDragAnimation.animateToValue(targetValue)
-                            onValueChange(targetValue)
+                            currentOnValueChange(targetValue)
                         }
                     }
                     .height(6f.dp)

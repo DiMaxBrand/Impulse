@@ -30,6 +30,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlin.math.sin
 
+internal fun recordingTimerText(elapsedMs: Long) =
+    String.format("%02d:%02d", elapsedMs / 60000, elapsedMs / 1000 % 60)
+
 /** A display envelope only: no resampling, filtering or changes to the recorded audio. */
 @Composable
 fun RecordingTimeline(state: ConversationScreenState, recording: RecordingUiState.Active,
@@ -98,7 +101,7 @@ fun RecordingTimeline(state: ConversationScreenState, recording: RecordingUiStat
             if (paused.value < 0.99f) Box(Modifier.size(7.dp).graphicsLayer {
                 alpha = (1f - paused.value) * pulse
             }.clip(CircleShape).background(error))
-            Text(String.format("%02d:%02d", recording.elapsedMs / 60000, recording.elapsedMs / 1000 % 60),
+            Text(recordingTimerText(recording.elapsedMs),
                 modifier = Modifier.onGloballyPositioned { state.sendLaunches.voiceOrigin = it.boundsInWindow() },
                 style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1)
         }

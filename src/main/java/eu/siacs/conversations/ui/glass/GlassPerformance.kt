@@ -1,149 +1,119 @@
 package eu.siacs.conversations.ui.glass
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 
-/**
- * Glass is expensive: blur and refraction run over everything behind it every frame. While a list is
- * scrolling faster than the eye can follow the effect, they are switched off ([lite]) and glass
- * pieces draw as plain tinted bubbles; at a normal pace they are back. A single flag for the whole
- * app, because there is only ever one list scrolling under glass at a time.
- */
+/** A retained chat list and an open chat can both be composed, including on tablets.
+ * An idle list must never reset the other list's motion. */
 object GlassPerformance {
-    internal var scrollFast by mutableStateOf(false)
-    private var programmaticJumps by androidx.compose.runtime.mutableIntStateOf(0)
+    private val meters = mutableStateListOf<GlassScrollMeter>()
+    internal fun attach(meter: GlassScrollMeter) { meters.add(meter) }
+    internal fun detach(meter: GlassScrollMeter) { meters.remove(meter) }
+
+    private var programmaticJumps by mutableIntStateOf(0)
     internal val programmaticScroll: Boolean get() = programmaticJumps > 0
     fun beginProgrammaticScroll() { programmaticJumps++ }
     fun endProgrammaticScroll() { programmaticJumps = (programmaticJumps - 1).coerceAtLeast(0) }
 
-    /** True while the keyboard slides in or out: every frame resizes the screen and the glass over it. */
-    internal var keyboardMoving by mutableStateOf(false)
+    /** Pause adaptive colour readbacks while the content under the lens changes rapidly. */
+    val lite: Boolean get() = GlassTuning.lessOften &&
+        (programmaticScroll || meters.any { it.fast || it.keyboardMoving })
 
-    /** True while the list flies past or the keyboard moves: nothing needs measuring then. */
-    val lite: Boolean get() = scrollFast || programmaticScroll || keyboardMoving
+    internal val scrollBlur: Float get() =
+        if (GlassTuning.lessOften) meters.maxOfOrNull { it.blur.value } ?: 0f else 0f
 
-    /** 0..1, eased: how far the glass has blurred out because the list is flying past. */
-    internal var scrollBlur by androidx.compose.runtime.mutableFloatStateOf(0f)
-
-    /** 0..1, eased: how far the glass has eased off (less refraction) because the keyboard moves. */
-    internal var keyboardEase by androidx.compose.runtime.mutableFloatStateOf(0f)
-
-    /** The blur the glass grows to while scrolling fast: the backdrop can no longer be read. */
     val FAST_SCROLL_BLUR = 26.dp
-
-    /** More than this many screens per second counts as fast. */
-    const val FAST = 1.0f
-    /** Back to full glass only once it has slowed below this (so it does not flicker). */
-    const val SLOW = 0.6f
 }
 
-/**
- * Measures how fast a list under glass scrolls, in screens per second, and flips
- * [GlassPerformance.lite]. Put the returned modifier on a parent of the list: it sees every scroll
- * delta of the child, drags and flings alike. Sampled four times a second (cheap: it is one addition
- * per delta), so it reacts within a quarter of a second rather than a whole one.
- */
-@Composable
-fun rememberGlassScrollMeter(): Modifier {
-    val distance = remember { floatArrayOf(0f) }
-    val viewport = remember { intArrayOf(1) }
-    LaunchedEffect(Unit) {
-        var last = System.nanoTime()
-        while (true) {
-            delay(250)
-            val now = System.nanoTime()
-            val seconds = (now - last) / 1e9f
-            last = now
-            val screens = distance[0] / viewport[0].coerceAtLeast(1)
-            distance[0] = 0f
-            val speed = screens / seconds
-            if (!GlassPerformance.scrollFast && speed > GlassPerformance.FAST) GlassPerformance.scrollFast = true
-            else if (GlassPerformance.scrollFast && speed < GlassPerformance.SLOW) GlassPerformance.scrollFast = false
-        }
+internal class GlassScrollMeter(private val scope: CoroutineScope) : NestedScrollConnection {
+    var fast by mutableStateOf(false)
+        private set
+    var keyboardMoving by mutableStateOf(false)
+    val blur = Animatable(0f)
+    var viewport = 1
+    private var distance = 0f
+    private var sampling = false
+
+    // Hysteresis avoids switching effects repeatedly near one screen per second.
+    fun sample(screensPerSecond: Float) {
+        if (screensPerSecond > 1f) fast = true
+        else if (screensPerSecond < 0.6f) fast = false
     }
-    // The glass blurs out and back on an ease instead of switching: it is never off.
-    LaunchedEffect(Unit) {
-        snapshotFlow { GlassPerformance.scrollFast || GlassPerformance.programmaticScroll }.collectLatest { fast ->
-            androidx.compose.animation.core.animate(
-                initialValue = GlassPerformance.scrollBlur,
-                targetValue = if (fast) 1f else 0f,
-                animationSpec = androidx.compose.animation.core.tween(
-                    if (fast) 260 else 420,
-                    easing = androidx.compose.animation.core.FastOutSlowInEasing,
-                ),
-            ) { value, _ -> GlassPerformance.scrollBlur = value }
-        }
-    }
-    DisposableEffect(Unit) {
-        onDispose {
-            GlassPerformance.scrollFast = false
-            GlassPerformance.scrollBlur = 0f
-        }
-    }
-    val connection = remember {
-        object : NestedScrollConnection {
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                distance[0] += abs(consumed.y)
-                return Offset.Zero
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        distance += abs(consumed.y)
+        if (!sampling && distance > 0f) {
+            sampling = true
+            scope.launch {
+                var last = System.nanoTime()
+                // Only measure while scrolling. One final quiet interval clears the fast flag.
+                while (distance > 0f || fast) {
+                    delay(250)
+                    val now = System.nanoTime()
+                    val seconds = (now - last) / 1e9f
+                    sample(distance / viewport.coerceAtLeast(1) / seconds)
+                    distance = 0f
+                    last = now
+                }
+                sampling = false
             }
         }
+        return Offset.Zero
     }
-    return Modifier.onSizeChanged { viewport[0] = it.height }.nestedScroll(connection)
 }
 
-/**
- * While the keyboard moves, the screen is resized on every frame and each glass piece would redo its
- * blur and refraction over it, which made the keyboard open slowly and the messages, the status bar
- * and the gesture bar flicker behind it. So from the first change of the keyboard's height until it
- * has been still for a moment, the refraction eases off ([GlassPerformance.keyboardEase]) and eases
- * back after that.
- */
+/** Attach to the parent of a list whose contents show through the glass. */
 @Composable
-fun rememberGlassKeyboardMeter() {
-    val ime = androidx.compose.foundation.layout.WindowInsets.ime
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    LaunchedEffect(Unit) {
-        snapshotFlow { ime.getBottom(density) }.collectLatest {
-            GlassPerformance.keyboardMoving = true
+fun rememberGlassScrollMeter(): Modifier {
+    if (!GlassTuning.lessOften) return Modifier
+    val scope = rememberCoroutineScope()
+    val meter = remember(scope) { GlassScrollMeter(scope) }
+    DisposableEffect(meter) {
+        GlassPerformance.attach(meter)
+        onDispose { GlassPerformance.detach(meter) }
+    }
+    LaunchedEffect(meter) {
+        snapshotFlow { meter.fast || GlassPerformance.programmaticScroll }.collectLatest { fast ->
+            val target = if (fast) 1f else 0f
+            if (meter.blur.value != target) meter.blur.animateTo(target, tween(if (fast) 260 else 420))
+        }
+    }
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    LaunchedEffect(meter, ime, density) {
+        meter.keyboardMoving = false
+        snapshotFlow { ime.getBottom(density) }.drop(1).collectLatest {
+            meter.keyboardMoving = true
             delay(350)
-            GlassPerformance.keyboardMoving = false
+            meter.keyboardMoving = false
         }
     }
-    // The refraction (the costly part) eases off while the keyboard moves and eases back; the glass
-    // itself stays.
-    LaunchedEffect(Unit) {
-        snapshotFlow { GlassPerformance.keyboardMoving }.collectLatest { moving ->
-            androidx.compose.animation.core.animate(
-                initialValue = GlassPerformance.keyboardEase,
-                targetValue = if (moving) 1f else 0f,
-                animationSpec = androidx.compose.animation.core.tween(
-                    if (moving) 200 else 450,
-                    easing = androidx.compose.animation.core.FastOutSlowInEasing,
-                ),
-            ) { value, _ -> GlassPerformance.keyboardEase = value }
-        }
-    }
-    DisposableEffect(Unit) {
-        onDispose {
-            GlassPerformance.keyboardMoving = false
-            GlassPerformance.keyboardEase = 0f
-        }
-    }
+    return Modifier.onSizeChanged { meter.viewport = it.height }.nestedScroll(meter)
 }

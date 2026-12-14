@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -121,6 +122,7 @@ internal class DemoRecorder(
         if (state.recordingState.value !is RecordingUiState.Active || !VoiceRecordingPolicy.canSend(elapsed())) return
         stopPreview(); stopSegment(true)
         val duration = accumulated
+        val origin = state.sendLaunches.voiceOrigin
         val parts = segments.toList(); segments.clear()
         state.recordingState.value = RecordingUiState.Idle
         accumulated = 0; envelope.clear(); state.recordingBars.value = emptyList()
@@ -131,7 +133,10 @@ internal class DemoRecorder(
                 val target = newFile()
                 output = target
                 withContext(Dispatchers.IO) { VoiceDraftAudio.join(parts, target, opus) }
-                session.audio(chat, target, duration)
+                val sent = session.audio(chat, target, duration)
+                if (scope.isActive && state.conversation.value === chat && AppearanceState.fullEffects) {
+                    state.sendLaunches.enqueue(sent.getUuid(), chat.getUuid(), origin, recordingTimerText(duration), voice = true)
+                }
                 if (chat.demoStatuses[true]?.clearOnSend == true) chat.demoStatuses.remove(true)
                 refresh()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {

@@ -1,38 +1,59 @@
 package eu.siacs.conversations.ui.glass
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class GlassSamplingTest {
-    @Test fun oneFpsRateIsARealMinimumIntervalBetweenCaptures() {
-        val interval = sampledBackdropInterval(refreshRate = 120f, requestedRate = 1f)
-        assertEquals(1000L, interval)
+    @Test fun calmSettingGatesFastScrollKeyboardAndJumpsAcrossBothLists() = runBlocking {
+        val chat = GlassScrollMeter(this)
+        val list = GlassScrollMeter(this)
+        val original = GlassTuning.lessOften
+        GlassPerformance.attach(chat)
+        GlassPerformance.attach(list)
+        try {
+            GlassTuning.putLessOften(true)
+            chat.sample(1.1f)
+            chat.blur.snapTo(1f)
+            list.sample(0f)
+            assertTrue(GlassPerformance.lite)
+            assertEquals(1f, GlassPerformance.scrollBlur, 0f)
+            GlassTuning.putLessOften(false)
+            assertFalse(GlassPerformance.lite)
+            assertEquals(0f, GlassPerformance.scrollBlur, 0f)
 
-        val gate = SampledCaptureGate(interval)
-        val captures = mutableListOf<Long>()
-        var nextTimerTick = interval
-        assertTrue(gate.consumeIfRequested(0L)) // Initial image.
-        captures += 0L
-
-        // Simulate 60 Hz Compose draws for five seconds and a 1 Hz cadence timer. Even when the
-        // timer tick and a draw land on adjacent frames, actual captures stay at least 1000 ms apart.
-        for (time in 16L..5000L step 16L) {
-            if (time >= nextTimerTick) {
-                gate.request()
-                nextTimerTick += interval
+            GlassTuning.putLessOften(true)
+            chat.sample(0.7f)
+            assertTrue(GlassPerformance.lite)
+            chat.sample(0.5f)
+            assertFalse(GlassPerformance.lite)
+            list.keyboardMoving = true
+            assertTrue(GlassPerformance.lite)
+            list.keyboardMoving = false
+            GlassPerformance.beginProgrammaticScroll()
+            try {
+                assertTrue(GlassPerformance.lite)
+                GlassTuning.putLessOften(false)
+                assertFalse(GlassPerformance.lite)
+            } finally {
+                GlassPerformance.endProgrammaticScroll()
             }
-            if (gate.consumeIfRequested(time)) captures += time
+        } finally {
+            GlassPerformance.detach(chat)
+            GlassPerformance.detach(list)
+            GlassTuning.putLessOften(original)
         }
-        assertTrue(captures.size > 1)
-        assertTrue(captures.zipWithNext().all { (before, after) -> after - before >= interval })
+        assertFalse(GlassPerformance.lite)
+        assertEquals(0f, GlassPerformance.scrollBlur, 0f)
+    }
 
-        // If the first draw itself is late, the next timer tick must not cause a burst after it.
-        val delayedGate = SampledCaptureGate(interval)
-        assertTrue(delayedGate.consumeIfRequested(900L))
-        delayedGate.request() // Timer tick at 1000 ms.
-        assertFalse(delayedGate.consumeIfRequested(1000L))
-        delayedGate.request() // Next timer tick at 2000 ms.
-        assertTrue(delayedGate.consumeIfRequested(2000L))
+    @Test fun accessibleSliderClampsAndSnapsToTheSameTicksAsMaterial() {
+        val range = 0.85f..1.6f
+        assertEquals(0.85f, sliderTarget(0.1f, range, 14)!!, 0.0001f)
+        assertEquals(1.05f, sliderTarget(1.06f, range, 14)!!, 0.0001f)
+        assertEquals(1.6f, sliderTarget(2f, range, 14)!!, 0.0001f)
+        assertEquals(1.06f, sliderTarget(1.06f, range, 0)!!, 0f)
+        assertNull(sliderTarget(Float.NaN, range, 14))
     }
 
     @Test fun simultaneousInkRequestsAreSpacedInsteadOfBurstingOnOneFrame() {

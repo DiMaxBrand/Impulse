@@ -60,6 +60,7 @@ import eu.siacs.conversations.ui.glass.LiquidMenuItem
 import eu.siacs.conversations.ui.glass.LiquidMenuOverlay
 import eu.siacs.conversations.ui.glass.LiquidMorphContainer
 import eu.siacs.conversations.ui.glass.rememberGlassStack
+import eu.siacs.conversations.ui.glass.rememberGlassScrollMeter
 import eu.siacs.conversations.ui.glass.rememberLiquidMenuState
 import kotlinx.coroutines.delay
 
@@ -80,7 +81,6 @@ fun LiquidConversationsSearchHost(
 ) {
     val textFieldState = rememberTextFieldState()
     val backdrop = rememberLayerBackdrop()
-    // The search bar and menus read a live source; their glass surfaces cache only rendered output.
     val glass = rememberGlassStack(backdrop, adaptive = true)
     val qrMenu = rememberLiquidMenuState()
     val fluidHost = eu.siacs.conversations.ui.glass.rememberFluidHost(eu.siacs.conversations.ui.glass.rememberMergingGlass(), reachDp = 6f)
@@ -126,7 +126,8 @@ fun LiquidConversationsSearchHost(
             },
     ) {
         // The list is what shows through the glass.
-        Box(Modifier.fillMaxSize().layerBackdrop(backdrop).background(MaterialTheme.colorScheme.surface)) { content() }
+        Box(Modifier.fillMaxSize().then(rememberGlassScrollMeter())
+            .layerBackdrop(backdrop).background(MaterialTheme.colorScheme.surface)) { content() }
 
         // The list runs up under the status bar, blurred there.
         eu.siacs.conversations.ui.glass.GlassStatusBarBlur(backdrop, Modifier.align(Alignment.TopCenter))

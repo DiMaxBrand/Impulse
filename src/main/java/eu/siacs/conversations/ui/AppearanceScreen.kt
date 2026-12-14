@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
@@ -77,6 +78,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -257,9 +263,15 @@ private fun SkinSlider(
     value: Float,
     onValueChange: (Float) -> Unit,
     valueRange: ClosedFloatingPointRange<Float>,
+    label: String,
+    displayedValue: String,
     steps: Int = 0,
 ) {
     val skin = LocalGlassSkin.current
+    val description = Modifier.semantics {
+        contentDescription = label
+        stateDescription = displayedValue
+    }
     if (skin != null) {
         // The slider watches this lambda for changes (a snapshot flow), so it has to read state: a
         // plain `{ value }` captured the first value for good, the slider never heard of the new
@@ -271,9 +283,12 @@ private fun SkinSlider(
             valueRange = valueRange,
             visibilityThreshold = (valueRange.endInclusive - valueRange.start) / 100f,
             backdrop = skin.backdrop,
+            steps = steps,
+            modifier = description,
         )
     } else {
-        Slider(value = value, onValueChange = onValueChange, valueRange = valueRange, steps = steps)
+        Slider(value = value, onValueChange = onValueChange, valueRange = valueRange, steps = steps,
+            modifier = description)
     }
 }
 
@@ -296,12 +311,14 @@ private fun SwitchRow(
                 val skin = LocalGlassSkin.current
                 if (skin != null && enabled) {
                     // The glass toggle: a lens that swells when held.
-                    LiquidToggle(selected = { checked }, onSelect = onChange, backdrop = skin.backdrop)
+                    LiquidToggle(selected = { checked }, onSelect = onChange, backdrop = skin.backdrop,
+                        modifier = Modifier.clearAndSetSemantics {})
                 } else {
-                    Switch(checked = checked, onCheckedChange = if (enabled) onChange else null, enabled = enabled)
+                    Switch(checked = checked, onCheckedChange = if (enabled) onChange else null, enabled = enabled,
+                        modifier = Modifier.clearAndSetSemantics {})
                 }
             },
-            modifier = Modifier.clickable(enabled = enabled) { onChange(!checked) },
+            modifier = Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
             colors = rowColors(),
         )
     }
@@ -976,6 +993,8 @@ private fun TextSizeCard(s: AppearanceSettings) {
                 value = s.textScale.value,
                 onValueChange = { s.textScale.set((Math.round(it * 20) / 20f)) },
                 valueRange = 0.85f..1.6f,
+                label = stringResource(R.string.appearance_text_size),
+                displayedValue = "${(s.textScale.value * 100).roundToInt()}%",
                 steps = 14,
             )
             // Live preview: same colours as real bubbles, same base 16sp, scaled.
@@ -1032,6 +1051,8 @@ private fun BackgroundCard(s: AppearanceSettings, onPickImage: () -> Unit) {
                         value = s.backgroundDim.value.toFloat(),
                         onValueChange = { s.backgroundDim.set(it.toInt()) },
                         valueRange = 0f..80f,
+                        label = stringResource(R.string.appearance_background_dim),
+                        displayedValue = "${s.backgroundDim.value}%",
                     )
                     OutlinedButton(onClick = onPickImage) {
                         Text(stringResource(R.string.appearance_background_pick))
@@ -1716,7 +1737,8 @@ private fun ProtoSlider(position: GroupPosition, label: Int, value: Float, range
                     onChange(typed)
                 }
             }
-            SkinSlider(value = live.coerceIn(range), onValueChange = { live = it; onChange(it) }, valueRange = range)
+            SkinSlider(value = live.coerceIn(range), onValueChange = { live = it; onChange(it) }, valueRange = range,
+                label = stringResource(label), displayedValue = "$shown $unit")
         }
     }
 }
@@ -1744,6 +1766,8 @@ private fun LabSlider(position: GroupPosition, label: Int, value: Float, onChang
                     onChange(Math.round(it * 20) / 20f)
                 },
                 valueRange = 0f..2f,
+                label = stringResource(label),
+                displayedValue = "${(live * 100).roundToInt()}%",
             )
         }
     }

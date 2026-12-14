@@ -1014,6 +1014,7 @@
     <string name="exit">Выйти</string>
     <string name="record_voice_mail">Записать голосовое сообщение</string>
     <string name="play_audio">Воспроизвести аудио</string>
+    <string name="play_video">Воспроизвести видео</string>
     <string name="pause_audio">Остановить воспроизведение</string>
     <string name="add_contact_or_create_or_join_group_chat">Добавить контакт, создать или присоединиться к конференции, или найти каналы</string>
     <plurals name="view_users">
@@ -1865,7 +1866,7 @@
     <string name="glass_lab_fringes">Цветные края</string>
     <string name="glass_lab_fringes_summary">Расщепляет цвета по краю кнопок и панелей</string>
     <string name="glass_lab_less_often">Спокойное стекло при прокрутке</string>
-    <string name="glass_lab_less_often_summary">Пока список летит или двигается клавиатура, стекло — это картинка, снимаемая несколько раз в секунду</string>
+    <string name="glass_lab_less_often_summary">При быстрой прокрутке стекло размывается, а подбор цветов приостанавливается. Подбор цветов также приостанавливается при движении клавиатуры.</string>
     <string name="glass_lab_bar_blur">Размытие под системными панелями</string>
     <string name="glass_lab_diagnostics">Сравнение производительности</string>
     <string name="glass_lab_adaptive_ink">Адаптивные цвета стекла и текста</string>

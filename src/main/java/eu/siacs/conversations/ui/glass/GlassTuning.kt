@@ -48,7 +48,7 @@ object GlassTuning {
     var fringes by mutableStateOf(true)
         private set
 
-    /** While a list flies past or the keyboard moves, glass is a picture taken a few times a second. */
+    /** Soften fast scrolling and suspend adaptive colour sampling during rapid movement. */
     var lessOften by mutableStateOf(true)
         private set
 

@@ -66,7 +66,6 @@ import eu.siacs.conversations.ui.ComposerTextField
 import eu.siacs.conversations.ui.ConversationScreenListener
 import eu.siacs.conversations.ui.ConversationScreenState
 import eu.siacs.conversations.ui.RecordingUiState
-import eu.siacs.conversations.ui.launchComposerSourceModifier
 import eu.siacs.conversations.utils.UIHelper
 import kotlin.math.abs
 import kotlin.math.max
@@ -339,6 +338,7 @@ private fun ComposerRow(
             backdrop = backdrop,
             attachMenu = attachMenu,
             rec = rec,
+            recording = isRecording,
             onClick = { if (isRecording) listener.onCancelRecording() else attachMenu.open = true },
         )
         FieldBubble(
@@ -357,6 +357,7 @@ private fun ComposerRow(
             backdrop = backdrop,
             rec = rec,
             paused = lastRecording?.paused == true,
+            enabled = isRecording && !state.recordingDiscarding.value,
             onClick = { listener.onPauseRecording() },
         )
         val send: @Composable (Modifier, Float) -> Unit = { gesture, alpha ->
@@ -383,8 +384,7 @@ private fun ComposerRow(
                 },
             )
         }
-        if (conversation != null && !correcting && state.replyingTo.value == null &&
-            eu.siacs.conversations.worker.ScheduledReminderWorker.canSchedule(conversation) &&
+        if (conversation != null && state.canSchedule(conversation) &&
             (if (isRecording) !state.recordingDiscarding.value else hasText || hasAttachments)
         ) {
             eu.siacs.conversations.ui.SendLaterGesture(
@@ -408,6 +408,7 @@ private fun AttachOrDiscardBubble(
     backdrop: GlassStack,
     attachMenu: LiquidMenuState,
     rec: Animatable<Float, AnimationVector1D>,
+    recording: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -425,14 +426,14 @@ private fun AttachOrDiscardBubble(
                 )
             }
             // Pulling the paperclip is for the menu only; while recording it is the discard button.
-            .then(if (rec.value < 0.01f) Modifier.liquidMenuPull(attachMenu) else Modifier)
+            .then(if (!recording && rec.value < 0.01f) Modifier.liquidMenuPull(attachMenu) else Modifier)
             .graphicsLayer { alpha = attachMenu.anchorAlpha },
         // The body goes red as it becomes the discard button.
         tint = colors.error.copy(alpha = 0.5f * rec.value),
     ) {
         Icon(
             painter = painterResource(R.drawable.ic_attach_file_24dp),
-            contentDescription = stringResource(R.string.attach_file),
+            contentDescription = if (recording) null else stringResource(R.string.attach_file),
             tint = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.graphicsLayer {
                 alpha = 1f - rec.value
@@ -441,7 +442,7 @@ private fun AttachOrDiscardBubble(
         )
         Icon(
             painter = painterResource(R.drawable.ic_delete_24dp),
-            contentDescription = stringResource(R.string.cancel),
+            contentDescription = if (recording) stringResource(R.string.cancel) else null,
             tint = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.graphicsLayer {
                 alpha = rec.value
@@ -487,8 +488,7 @@ private fun RowScope.FieldBubble(
 
         LiquidGlassPanel(
             glass = backdrop,
-            modifier = Modifier.onGloballyPositioned { state.sendLaunches.textOrigin = it.boundsInWindow() }
-                .then(launchComposerSourceModifier(state.sendLaunches))
+            modifier = Modifier.onGloballyPositioned { state.sendLaunches.textOrigin = it.boundsInWindow(clipBounds = false) }
                 .layout { measurable, constraints ->
                 val full = constraints.maxWidth
                 val w = lerp(full.toFloat(), min(timerWidthPx, full.toFloat()), rec.value).roundToInt()
@@ -581,6 +581,7 @@ private fun PauseBubble(
     backdrop: GlassStack,
     rec: Animatable<Float, AnimationVector1D>,
     paused: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     Box(
@@ -603,12 +604,15 @@ private fun PauseBubble(
         LiquidGlassButton(
             onClick = onClick,
             glass = backdrop,
+            enabled = enabled,
             modifier = Modifier.size(BubbleSize),
             fluidPresence = { rec.value.coerceIn(0f, 1f) * (0.6f + 0.4f * rec.value.coerceIn(0f, 1f)) },
         ) {
             Icon(
                 painter = painterResource(if (paused) R.drawable.ic_mic_24dp else R.drawable.ic_pause_24dp),
-                contentDescription = null,
+                contentDescription = if (enabled) stringResource(
+                    if (paused) R.string.recording_resume else R.string.recording_pause
+                ) else null,
                 tint = MaterialTheme.colorScheme.onSurface,
             )
         }
@@ -639,9 +643,10 @@ private fun SendBubble(
         label = "sendTint",
     )
     LiquidGlassButton(
-        onClick = { if (enabled) onClick() },
+        onClick = onClick,
+        enabled = enabled,
         glass = backdrop,
-        modifier = Modifier.size(BubbleSize).then(modifier).graphicsLayer { alpha = contentAlpha * if (enabled) 1f else 0.5f },
+        modifier = Modifier.size(BubbleSize).then(modifier).graphicsLayer { alpha = contentAlpha },
         tint = colors.primary.copy(alpha = 0.78f * sendProgress.coerceIn(0f, 1f)),
         // The field presses on it: it gives way a little (the same numbers as extraLayerBlock below).
         fluidShift = { androidx.compose.ui.geometry.Offset(push() * 6.dp.value * density, 0f) },
@@ -658,7 +663,7 @@ private fun SendBubble(
             val isMic = icon == R.drawable.ic_mic_24dp
             Icon(
                 painter = painterResource(icon),
-                contentDescription = stringResource(
+                contentDescription = if (icon != iconRes) null else stringResource(
                     if (isMic) R.string.attachment_choice_recording else R.string.send_message
                 ),
                 tint = if (isMic) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary,
