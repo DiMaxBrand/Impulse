@@ -1380,6 +1380,8 @@
     <string name="updates_continue">Continue</string>
     <string name="updates_status_checking">Checking…</string>
     <string name="updates_status_up_to_date">Up to date</string>
+    <string name="updates_github_rate_limit">GitHub’s update limit was reached. Try again later.</string>
+    <string name="updates_github_rate_limit_retry">GitHub’s update limit was reached. Try again at %1$s.</string>
     <string name="updates_status_check_failed">Couldn\'t check for updates — check your connection and try again</string>
     <string name="updates_status_downloading">Downloading version %s…</string>
     <string name="updates_status_downloading_unknown_version">Downloading update…</string>

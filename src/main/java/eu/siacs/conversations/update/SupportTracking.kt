@@ -107,6 +107,8 @@ object SupportTracking {
                                 R.string.auto_check_update,
                                 UpdateChecker.stripBuildMeta(result.info.versionName),
                             )
+                    is UpdateChecker.CheckResult.RateLimited ->
+                        MARK_FAILED + " " + githubRateLimitMessage(service, result.retryAtMillis)
                     is UpdateChecker.CheckResult.CheckFailed ->
                         MARK_FAILED + " " + service.getString(R.string.auto_check_failed)
                     else -> MARK_CURRENT + " " + service.getString(R.string.auto_check_current, current)

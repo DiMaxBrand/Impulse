@@ -623,6 +623,8 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
             when (result) {
                 is UpdateChecker.CheckResult.UpToDate -> updateMessage = getString(R.string.updates_status_up_to_date)
                 is UpdateChecker.CheckResult.ChannelBehind -> updateMessage = getString(R.string.updates_status_channel_behind)
+                is UpdateChecker.CheckResult.RateLimited -> updateMessage =
+                    eu.siacs.conversations.update.githubRateLimitMessage(this@UnifiedOnboardingActivity, result.retryAtMillis)
                 is UpdateChecker.CheckResult.CheckFailed -> updateMessage = getString(R.string.updates_status_check_failed)
                 is UpdateChecker.CheckResult.UpdateAvailable -> {
                     val info = result.info

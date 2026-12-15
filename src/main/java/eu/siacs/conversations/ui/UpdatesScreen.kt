@@ -79,6 +79,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Path
@@ -1669,6 +1670,7 @@ private fun mainStatusText(state: UpdatesUiState): String? = when {
     state.checkStatus == CheckStatus.CHECKING -> stringResource(R.string.updates_status_checking)
     state.checkStatus == CheckStatus.UP_TO_DATE -> stringResource(R.string.updates_status_up_to_date)
     state.checkStatus == CheckStatus.CHANNEL_BEHIND -> stringResource(R.string.updates_status_channel_behind)
+    state.checkStatus == CheckStatus.RATE_LIMITED -> eu.siacs.conversations.update.githubRateLimitMessage(LocalContext.current, state.githubRetryAtMillis)
     state.checkStatus == CheckStatus.CHECK_FAILED -> stringResource(R.string.updates_status_check_failed)
     state.pendingVersion != null &&
         state.downloadPhase == DownloadPhase.IDLE &&
@@ -1711,7 +1713,7 @@ private fun sheetStatusText(state: UpdatesUiState): String? = when {
 
 // ─── State model ─────────────────────────────────────────────────────────────
 
-enum class CheckStatus { IDLE, CHECKING, UP_TO_DATE, UPDATE_AVAILABLE, CHANNEL_BEHIND, CHECK_FAILED }
+enum class CheckStatus { IDLE, CHECKING, UP_TO_DATE, UPDATE_AVAILABLE, CHANNEL_BEHIND, CHECK_FAILED, RATE_LIMITED }
 /** One line of the waiting/fixed cards: an ID, what kind of thing it is, and the title support typed
  * for it in the phone's language (empty for a report this phone sent itself). */
 data class TrackedItemUi(
@@ -1815,6 +1817,7 @@ data class UpdatesUiState(
     val fixedItems: List<TrackedItemUi> = emptyList(),
     val bugReportsStale: Boolean = false,
     val checkStatus: CheckStatus = CheckStatus.IDLE,
+    val githubRetryAtMillis: Long? = null,
     val downloadPhase: DownloadPhase = DownloadPhase.IDLE,
     val downloadProgress: Float = 0f,
     val downloadStatusText: String? = null,

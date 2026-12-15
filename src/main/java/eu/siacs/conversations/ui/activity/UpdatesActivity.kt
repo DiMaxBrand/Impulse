@@ -273,6 +273,8 @@ class UpdatesActivity : ActionBarActivity() {
                     uiState = uiState.copy(checkStatus = CheckStatus.UP_TO_DATE)
                 is UpdateChecker.CheckResult.ChannelBehind ->
                     uiState = uiState.copy(checkStatus = CheckStatus.CHANNEL_BEHIND)
+                is UpdateChecker.CheckResult.RateLimited ->
+                    uiState = uiState.copy(checkStatus = CheckStatus.RATE_LIMITED, githubRetryAtMillis = result.retryAtMillis)
                 is UpdateChecker.CheckResult.CheckFailed ->
                     uiState = uiState.copy(checkStatus = CheckStatus.CHECK_FAILED)
                 is UpdateChecker.CheckResult.UpdateAvailable -> {

@@ -14,7 +14,8 @@ class UpdateChecker(private val client: OkHttpClient) {
         // legitimately empty release list, which parses fine as an empty List. Treating that
         // failure as UpToDate would tell the user they're current when the check never actually
         // ran; CheckFailed keeps "we don't know" distinct from "confirmed you're current."
-        val releases = fetchReleases() ?: return CheckResult.CheckFailed
+        var failure: CheckResult = CheckResult.CheckFailed
+        val releases = fetchReleases { failure = it } ?: return failure
         val current = parseVersion(stripBuildMeta(BuildConfig.VERSION_NAME)) ?: return CheckResult.CheckFailed
         // The notes of every release on this channel, whatever it compares to the installed
         // version -- bug-report matching reads these after ANY outcome (an update available, up
@@ -97,6 +98,7 @@ class UpdateChecker(private val client: OkHttpClient) {
         // The check itself couldn't complete (no connectivity, a timeout, GitHub
         // erroring/rate-limiting, an unparseable response) -- never claim UpToDate for this.
         object CheckFailed : CheckResult()
+        data class RateLimited(val retryAtMillis: Long?) : CheckResult()
     }
 
     /** Every published release with an APK asset, newest first, regardless of channel or how
@@ -131,14 +133,36 @@ class UpdateChecker(private val client: OkHttpClient) {
             }
     }
 
-    private fun fetchReleases(): List<JSONObject>? {
+    private fun fetchReleases(onRateLimit: (CheckResult.RateLimited) -> Unit = {}): List<JSONObject>? {
         val request = Request.Builder()
             .url("https://api.github.com/repos/DiMaxBrand/Impulse/releases?per_page=50")
             .header("Accept", "application/vnd.github+json")
             .build()
         return try {
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
+                if (!response.isSuccessful) {
+                    if (response.code == 403 || response.code == 429) {
+                        val message = runCatching {
+                            JSONObject(response.peekBody(8192).string()).optString("message")
+                        }.getOrDefault("")
+                        val exhausted = response.header("X-RateLimit-Remaining") == "0"
+                        if (response.code == 429 || exhausted || message.contains("rate limit", ignoreCase = true)) {
+                            val now = java.time.Instant.now()
+                            val retry = response.header("Retry-After")?.let { value ->
+                                runCatching {
+                                    value.toLongOrNull()?.takeIf { it >= 0 }?.let(now::plusSeconds)
+                                        ?: java.time.ZonedDateTime.parse(value, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()
+                                }.getOrNull()
+                            } ?: if (exhausted) response.header("X-RateLimit-Reset")?.toLongOrNull()?.let {
+                                runCatching { java.time.Instant.ofEpochSecond(it) }.getOrNull()
+                            } else null
+                            onRateLimit(CheckResult.RateLimited(retry?.takeIf { it > now }?.let {
+                                runCatching { it.toEpochMilli() }.getOrNull()
+                            }))
+                        }
+                    }
+                    return null
+                }
                 val body = response.body?.string() ?: return null
                 val array = JSONArray(body)
                 (0 until array.length()).map { array.getJSONObject(it) }
@@ -272,4 +296,13 @@ class UpdateChecker(private val client: OkHttpClient) {
             return a.preNum.compareTo(b.preNum)
         }
     }
+}
+
+internal fun githubRateLimitMessage(context: android.content.Context, retryAtMillis: Long?): String {
+    if (retryAtMillis == null) return context.getString(eu.siacs.conversations.R.string.updates_github_rate_limit)
+    val time = android.text.format.DateUtils.formatDateTime(
+        context, retryAtMillis, android.text.format.DateUtils.FORMAT_SHOW_TIME or
+            (if (android.text.format.DateUtils.isToday(retryAtMillis)) 0 else android.text.format.DateUtils.FORMAT_SHOW_DATE),
+    )
+    return context.getString(eu.siacs.conversations.R.string.updates_github_rate_limit_retry, time)
 }
