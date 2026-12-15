@@ -2,9 +2,11 @@ package eu.siacs.conversations.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +31,7 @@ internal fun OnboardingStartOptions(
     onCertificate: () -> Unit,
     certificateEnabled: Boolean,
     modifier: Modifier = Modifier,
+    choiceModifier: @Composable (Boolean) -> Modifier = { Modifier },
 ) {
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()),
@@ -42,44 +45,49 @@ internal fun OnboardingStartOptions(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.size(2.dp))
-        OnboardingChoiceCard(
-            title = stringResource(R.string.create_account),
-            detail = stringResource(R.string.onboarding_create_account_detail),
-            emphasized = true,
-            onClick = onCreate,
-        )
-        OnboardingChoiceCard(
-            title = stringResource(R.string.log_in),
-            detail = stringResource(R.string.onboarding_log_in_detail),
-            onClick = onLogIn,
-        )
-        Text(
-            stringResource(R.string.onboarding_other_start_options),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        ExpressiveGroupRow(GroupPosition.TOP) {
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.restore_backup)) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable(onClick = onRestore),
+        Box(choiceModifier(true)) {
+            OnboardingChoiceCard(
+                title = stringResource(R.string.create_account),
+                detail = stringResource(R.string.onboarding_create_account_detail),
+                emphasized = true,
+                onClick = onCreate,
             )
         }
-        Spacer(Modifier.size(2.dp))
-        ExpressiveGroupRow(GroupPosition.MIDDLE) {
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.scan_qr_code)) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable(onClick = onQr),
+        Box(choiceModifier(false)) {
+            OnboardingChoiceCard(
+                title = stringResource(R.string.log_in),
+                detail = stringResource(R.string.onboarding_log_in_detail),
+                onClick = onLogIn,
             )
         }
-        Spacer(Modifier.size(2.dp))
-        ExpressiveGroupRow(GroupPosition.BOTTOM) {
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.action_add_account_with_certificate)) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable(enabled = certificateEnabled, onClick = onCertificate),
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                stringResource(R.string.onboarding_other_start_options),
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(bottom = 4.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            ExpressiveGroupRow(GroupPosition.TOP) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.restore_backup)) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(onClick = onRestore),
+                )
+            }
+            ExpressiveGroupRow(GroupPosition.MIDDLE) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.scan_qr_code)) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(onClick = onQr),
+                )
+            }
+            ExpressiveGroupRow(GroupPosition.BOTTOM) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.action_add_account_with_certificate)) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(enabled = certificateEnabled, onClick = onCertificate),
+                )
+            }
         }
     }
 }

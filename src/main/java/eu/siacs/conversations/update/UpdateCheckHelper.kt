@@ -181,7 +181,7 @@ object UpdateCheckHelper {
                 prefs.pendingNoWifi = false
                 val id = UpdateDownloader.startDownload(context, info)
                 prefs.activeDownloadId = id
-                awaitDownload(context, prefs, id)
+                if (id != -1L) awaitDownload(context, prefs, id)
             }
             else -> prefs.pendingNoWifi = true
         }

@@ -6,7 +6,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.draw.alpha
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -27,6 +32,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -70,7 +76,7 @@ internal fun OnboardingAccountEntryStack(
     // card transform below rather than trying to emulate a costly blur.
     val supportsFocusedBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         LocalView.current.isHardwareAccelerated
-    if (supportsFocusedBlur && creating != null) {
+    if (supportsFocusedBlur && simulatedRouteTitle == null) {
         FocusedAccountOverlay(
             creating = creating,
             registrationDomain = registrationDomain,
@@ -246,9 +252,10 @@ internal fun OnboardingAccountEntryStack(
  * the selected card rises into the centre and grows around its fields. The navigation dock lives
  * outside this composable, therefore Back, Next and the progress wave deliberately stay sharp.
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun FocusedAccountOverlay(
-    creating: Boolean,
+    creating: Boolean?,
     registrationDomain: String,
     address: String,
     onAddressChange: (String) -> Unit,
@@ -270,48 +277,53 @@ private fun FocusedAccountOverlay(
     certificateEnabled: Boolean,
     modifier: Modifier,
 ) {
-    Box(modifier.fillMaxSize()) {
-        // Keep the untouched options in their original positions. This uses a separate static
-        // composition rather than hiding siblings, which prevents their layout from responding
-        // to the selected card's new height.
-        OnboardingStartOptions(
-            onCreate = onCreate,
-            onLogIn = onLogIn,
-            onRestore = onRestore,
-            onQr = onQr,
-            onCertificate = onCertificate,
-            certificateEnabled = certificateEnabled,
-            modifier = Modifier.fillMaxSize().blur(18.dp),
-        )
-        // Consume taps outside the elevated card; only its fields remain interactive while the
-        // rest of the stack is frozen in the background.
-        Box(Modifier.fillMaxSize().clickable(onClick = {}))
-        AnimatedVisibility(
-            visible = true,
-            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = tween(260)),
-            label = "focused_account_card",
-        ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                OnboardingAccountCard(
-                    creating = creating,
-                    registrationDomain = registrationDomain,
-                    address = address,
-                    onAddressChange = onAddressChange,
-                    password = password,
-                    onPasswordChange = onPasswordChange,
-                    addressError = addressError,
-                    passwordError = passwordError,
-                    hostname = hostname,
-                    onHostnameChange = onHostnameChange,
-                    port = port,
-                    onPortChange = onPortChange,
-                    serverError = serverError,
-                    enabled = formEnabled,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+    SharedTransitionLayout(modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = creating,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+            label = "account_card_bounds",
+        ) { selected ->
+            val visibility = this
+            @Composable fun choiceBounds(choice: Boolean): Modifier =
+                Modifier.sharedBounds(
+                    rememberSharedContentState(choice),
+                    animatedVisibilityScope = visibility,
+                    boundsTransform = BoundsTransform { _, _ ->
+                        spring(dampingRatio = 0.8f, stiffness = 380f)
+                    },
                 )
+            if (selected == null) {
+                OnboardingStartOptions(
+                    onCreate, onLogIn, onRestore, onQr, onCertificate, certificateEnabled,
+                    choiceModifier = { choiceBounds(it) },
+                )
+            } else {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    OnboardingStartOptions(
+                        {}, {}, {}, {}, {}, false,
+                        modifier = Modifier.fillMaxSize().blur(18.dp),
+                        choiceModifier = { choice -> Modifier.alpha(if (choice == selected) 0f else 1f) },
+                    )
+                    Box(Modifier.fillMaxSize().clickable(onClick = {}))
+                    OnboardingAccountCard(
+                        creating = selected,
+                        registrationDomain = registrationDomain,
+                        address = address,
+                        onAddressChange = onAddressChange,
+                        password = password,
+                        onPasswordChange = onPasswordChange,
+                        addressError = addressError,
+                        passwordError = passwordError,
+                        hostname = hostname,
+                        onHostnameChange = onHostnameChange,
+                        port = port,
+                        onPortChange = onPortChange,
+                        serverError = serverError,
+                        enabled = formEnabled,
+                        modifier = Modifier.fillMaxWidth().then(choiceBounds(selected)).padding(horizontal = 2.dp),
+                    )
+                }
             }
         }
     }

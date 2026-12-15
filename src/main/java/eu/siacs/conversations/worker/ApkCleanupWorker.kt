@@ -34,6 +34,12 @@ class ApkCleanupWorker(context: Context, params: WorkerParameters) : Worker(cont
             UpdateDownloader.UPDATES_SUBDIR,
         )
         dir.listFiles()?.forEach { it.delete() }
+        UpdateDownloader.privateUpdatesDir(applicationContext).listFiles()?.forEach { file ->
+            file.nameWithoutExtension.removePrefix("download-").toLongOrNull()?.let { id ->
+                UpdateDownloader.cancelDownload(applicationContext, id)
+            }
+            file.delete()
+        }
         // downloadedApkPath being non-null and the file now being gone is exactly what
         // clearDownload() is for — also drops downloadedVersion and the now-meaningless
         // title/notes describing a build that no longer exists on disk. A merely-pending

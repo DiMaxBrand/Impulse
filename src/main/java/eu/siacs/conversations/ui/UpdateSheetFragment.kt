@@ -159,6 +159,11 @@ class UpdateSheetFragment : BottomSheetDialogFragment() {
             releaseTitle = prefs.pendingReleaseTitle ?: "",
         )
         val id = UpdateDownloader.startDownload(requireActivity(), info)
+        if (id == -1L) {
+            android.widget.Toast.makeText(requireContext(), eu.siacs.conversations.R.string.update_download_error_file_error,
+                android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         prefs.activeDownloadId = id
         prefs.pendingNoWifi = false
         // Starting a download is itself engagement — clear any earlier dismiss cooldown so a

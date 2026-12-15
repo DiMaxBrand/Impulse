@@ -10,6 +10,7 @@ import android.os.Environment
 import androidx.core.content.FileProvider
 import eu.siacs.conversations.R
 import java.io.File
+import java.io.IOException
 
 object UpdateDownloader {
 
@@ -37,20 +38,66 @@ object UpdateDownloader {
         // land on a file that's already there. Rather than lean on DownloadManager's own
         // overwrite behavior at an existing destination — not something worth trusting blindly
         // across every Android version/storage mode — just clear that one file explicitly first.
-        val destination = File(
-            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-            subPath,
-        )
-        if (destination.exists()) destination.delete()
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        val request = DownloadManager.Request(Uri.parse(info.downloadUrl))
+        fun request() = DownloadManager.Request(Uri.parse(info.downloadUrl))
             .setTitle("Impulse ${info.versionName}")
             .setDescription("Downloading update…")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, subPath)
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(false)
-        return dm.enqueue(request)
+        try {
+            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.let { directory ->
+                File(directory, subPath).delete()
+                return dm.enqueue(request().setDestinationInExternalFilesDir(
+                    context, Environment.DIRECTORY_DOWNLOADS, subPath,
+                ))
+            }
+        } catch (_: SecurityException) {
+            // Some devices reject external app directories owned by a clone profile.
+        } catch (_: IllegalStateException) {
+            // External app storage may be unavailable.
+        }
+        // Let DownloadManager pick its own destination inside this profile.
+        return try {
+            dm.enqueue(request())
+        } catch (_: SecurityException) {
+            -1L
+        } catch (_: IllegalStateException) {
+            -1L
+        }
+    }
+
+    internal fun privateUpdatesDir(context: Context) = File(context.filesDir, UPDATES_SUBDIR)
+
+    @Synchronized
+    private fun resolveDownloadedApk(context: Context, dm: DownloadManager, id: Long, localUri: String?): DownloadProgress {
+        val externalDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        val originalPath = localUri?.let(Uri::parse)?.takeIf { it.scheme == "file" }?.path
+        val originalFile = originalPath?.let(::File)
+        if (externalDir != null && originalFile?.parentFile == File(externalDir, UPDATES_SUBDIR) &&
+            originalFile.isFile && originalFile.canRead()
+        ) return DownloadProgress.Complete(requireNotNull(localUri))
+
+        // The system-owned destination need not be a readable file path. Copy via the
+        // download descriptor before sharing the APK with either installer.
+        val directory = privateUpdatesDir(context)
+        val apk = File(directory, "download-$id.apk")
+        if (apk.isFile && apk.length() > 0) return DownloadProgress.Complete(Uri.fromFile(apk).toString())
+        val partial = File(directory, "download-$id.partial")
+        return try {
+            directory.mkdirs()
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(dm.openDownloadedFile(id)).use { input ->
+                partial.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (partial.length() == 0L || !partial.renameTo(apk)) throw IOException("Could not save update APK")
+            DownloadProgress.Complete(Uri.fromFile(apk).toString())
+        } catch (_: IOException) {
+            DownloadProgress.Failed(context.getString(R.string.update_download_error_file_error))
+        } catch (_: SecurityException) {
+            DownloadProgress.Failed(context.getString(R.string.update_download_error_file_error))
+        } finally {
+            partial.delete()
+        }
     }
 
     fun cancelDownload(context: Context, downloadId: Long) {
@@ -82,7 +129,7 @@ object UpdateDownloader {
                     DownloadProgress.InProgress(fraction, pausedReasonText(context, reason), downloaded, total)
                 DownloadManager.STATUS_SUCCESSFUL -> {
                     val localUri = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI))
-                    DownloadProgress.Complete(localUri)
+                    resolveDownloadedApk(context, dm, downloadId, localUri)
                 }
                 DownloadManager.STATUS_FAILED ->
                     DownloadProgress.Failed(failedReasonText(context, reason))

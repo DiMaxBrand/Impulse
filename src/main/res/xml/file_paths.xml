@@ -22,6 +22,7 @@
     <cache-path
         name="shared_contacts"
         path="SharedContacts/" />
+    <files-path name="update_apks" path="impulse_updates/" />
     <external-files-path
         name="downloads"
         path="Downloads/" />
