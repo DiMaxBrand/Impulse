@@ -197,11 +197,12 @@ internal fun OnboardingAccountEntryStack(
             enter = fadeIn(tween(120)),
             exit = fadeOut(tween(90)) + slideOutVertically(tween(150)) { -it / 12 },
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     stringResource(R.string.onboarding_other_start_options),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp),
                 )
                 ExpressiveGroupRow(GroupPosition.TOP) {
                     ListItem(
