@@ -7,7 +7,9 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -56,6 +58,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -193,6 +196,20 @@ private fun StartConversationScreen(
     }
 
     val addBack = rememberOverlayBackProgress(fabExpanded && !inviteExpanded) { fabExpanded = false }
+    val addBackSettle = remember { Animatable(1f) }
+    LaunchedEffect(fabExpanded) {
+        if (fabExpanded) {
+            addBackSettle.snapTo(1f)
+        } else if (addBack.value > 0f) {
+            // Keep the gesture transform while Material removes the chips. Restoring it
+            // on the commit frame makes the closing menu jump back toward its open size.
+            delay(350)
+            addBackSettle.animateTo(0f, tween(durationMillis = 110))
+        }
+    }
+    val addMenuMotion = remember(addBack, addBackSettle) {
+        derivedStateOf { addBack.value * addBackSettle.value }
+    }
     val inviteBack = rememberOverlayBackProgress(inviteExpanded) { inviteExpanded = false }
 
     // Same spring pairing DeveloperOptionsActivity's version-picker row→card transform uses:
@@ -259,7 +276,7 @@ private fun StartConversationScreen(
                 }
             },
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
-                .then(if (fabExpanded) Modifier.predictiveOverlayMotion(addBack, androidx.compose.ui.graphics.TransformOrigin(1f, 1f)) else Modifier),
+                .predictiveOverlayMotion(addMenuMotion, androidx.compose.ui.graphics.TransformOrigin(1f, 1f)),
         ) {
             if (showChannelDiscovery) {
                 FloatingActionButtonMenuItem(
