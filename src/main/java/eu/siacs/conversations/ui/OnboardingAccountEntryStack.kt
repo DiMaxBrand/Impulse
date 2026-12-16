@@ -349,12 +349,19 @@ private fun Modifier.onboardingBackdropBlur(radius: androidx.compose.ui.unit.Dp)
     return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
+            if (size.width <= 0f || size.height <= 0f) return@drawWithContent
+            val edge = Color.Black.copy(alpha = 1f - feather)
+            val horizontal = (10.dp.toPx() / size.width).coerceAtMost(0.5f)
+            val vertical = (10.dp.toPx() / size.height).coerceAtMost(0.5f)
+            drawRect(
+                Brush.horizontalGradient(
+                    0f to edge, horizontal to Color.Black, (1f - horizontal) to Color.Black, 1f to edge,
+                ),
+                blendMode = BlendMode.DstIn,
+            )
             drawRect(
                 Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 1f - feather),
-                    0.045f to Color.Black,
-                    0.955f to Color.Black,
-                    1f to Color.Black.copy(alpha = 1f - feather),
+                    0f to edge, vertical to Color.Black, (1f - vertical) to Color.Black, 1f to edge,
                 ),
                 blendMode = BlendMode.DstIn,
             )
