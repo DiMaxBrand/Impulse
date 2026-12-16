@@ -211,11 +211,26 @@ internal fun ProfileDetailsLayout(
                 }
             }
             if (!backActive) begin(1f)
-            if (!sawGesture) animateToolbarBack { backProgress = it }
             if (backActive) {
-                finishBackPageMotion(backStyle, backProgress) { gesture, finish ->
-                    backProgress = gesture
-                    backCommit = finish
+                if (sawGesture) {
+                    finishBackPageMotion(backStyle, backProgress) { gesture, finish ->
+                        backProgress = gesture
+                        backCommit = finish
+                    }
+                } else {
+                    // Keep the window, avatar and name on one clock for the arrow.
+                    animate(0f, 1f, animationSpec = spring(
+                        dampingRatio = 1f, stiffness = 16f, visibilityThreshold = 0.002f,
+                    )) { value, _ ->
+                        val progress = value.coerceIn(0f, 1f)
+                        if (backStyle == PredictiveBackStyle.DEFAULT) {
+                            val remaining = 1f - progress
+                            backProgress = 0.72f * (1f - remaining * remaining)
+                            backCommit = progress * progress
+                        } else {
+                            backProgress = progress
+                        }
+                    }
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     activity?.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
