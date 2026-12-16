@@ -383,9 +383,9 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                             },
                             registrationDomain = registrationDomain,
                             address = address,
-                            onAddressChange = { address = it; addressError = null },
+                            onAddressChange = { address = it; addressError = null; passwordError = null; stateMessage = null },
                             password = password,
-                            onPasswordChange = { password = it; passwordError = null },
+                            onPasswordChange = { password = it; passwordError = null; stateMessage = null },
                             addressError = addressError,
                             passwordError = passwordError,
                             hostname = hostname,
@@ -409,7 +409,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                             modifier = Modifier.weight(1f),
                         )
                         if (creating != null || simulatedAccountRoute != null) {
-                            if (!connectingAccount) stateMessage?.let { Text(it) }
+                            if (!connectingAccount) AccountRecoveryActions()
                             OnboardingNavigationDock(
                                 progress = 0.1f, animation = progressAnimation,
                                 previousLabel = stringResource(R.string.back),
@@ -493,18 +493,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                             { password = it; passwordError = null }, addressError, passwordError,
                             hostname, { hostname = it; serverError = null }, port, { port = it; serverError = null }, serverError,
                             backendReady, Modifier.weight(1f))
-                        stateMessage?.let { Text(it) }
-                        if (pending?.status == Account.State.REGISTRATION_WEB || pending?.status == Account.State.PAYMENT_REQUIRED) {
-                            TextButton(onClick = { openAccountRedirect() }) { Text(stringResource(R.string.onboarding_open_registration)) }
-                        }
-                        if (pending?.status == Account.State.TOR_NOT_AVAILABLE) {
-                            TextButton(onClick = { startOrbot() }) {
-                                Text(stringResource(if (TorServiceUtils.isOrbotInstalled(this@UnifiedOnboardingActivity)) R.string.start_orbot else R.string.install_orbot))
-                            }
-                        }
-                        if (pending?.lastErrorStatus == Account.State.DOWNGRADE_ATTACK && (pending?.pinnedMechanismPriority ?: -1) >= 0) {
-                            TextButton(onClick = { confirmDowngrade = true }) { Text(stringResource(R.string.accept)) }
-                        }
+                        if (!connectingAccount) AccountRecoveryActions()
                         OnboardingNavigationDock(
                             progress = 0.1f, animation = progressAnimation,
                             previousLabel = stringResource(R.string.back), onPrevious = previousStep,
@@ -589,7 +578,11 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
             return
         }
         val service = xmppConnectionService ?: return
-        val submittedPassword = password.ifEmpty { pending?.password.orEmpty() }
+        val submittedPassword = password
+        stateMessage = null
+        addressError = null
+        passwordError = null
+        serverError = null
         when (val result = OnboardingAccountController.submit(service, address, submittedPassword, register, registrationDomain, preAuth, pending, hostname, port) { jid ->
             pendingJid = jid.toString()
             saveCheckpoint()
@@ -678,6 +671,22 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
         } else backupPermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
     }
 
+    @androidx.compose.runtime.Composable
+    private fun AccountRecoveryActions() {
+        stateMessage?.let { Text(it) }
+        if (pending?.status == Account.State.REGISTRATION_WEB || pending?.status == Account.State.PAYMENT_REQUIRED) {
+            TextButton(onClick = { openAccountRedirect() }) { Text(stringResource(R.string.onboarding_open_registration)) }
+        }
+        if (pending?.status == Account.State.TOR_NOT_AVAILABLE) {
+            TextButton(onClick = { startOrbot() }) {
+                Text(stringResource(if (TorServiceUtils.isOrbotInstalled(this@UnifiedOnboardingActivity)) R.string.start_orbot else R.string.install_orbot))
+            }
+        }
+        if (pending?.lastErrorStatus == Account.State.DOWNGRADE_ATTACK && (pending?.pinnedMechanismPriority ?: -1) >= 0) {
+            TextButton(onClick = { confirmDowngrade = true }) { Text(stringResource(R.string.accept)) }
+        }
+    }
+
     private fun openAccountRedirect() {
         val url = pending?.getXmppConnection()?.redirectionUrl ?: return
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toString()))) }
@@ -739,10 +748,30 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
     override fun refreshUiReal() {
         val account = pending ?: return
         if (phase == 1 && account.isOnlineAndConnected) loadAvatarPrivacy(account)
-        stateMessage = getString(account.status.readableId)
-        if (phase == 0 && (account.status.isError || account.status == Account.State.NO_INTERNET ||
-                account.status == Account.State.AIRPLANE_MODE)
-        ) connectingAccount = false
+        val status = account.status
+        if (phase != 0) {
+            stateMessage = getString(status.readableId)
+        } else if (status.isError || status == Account.State.NO_INTERNET ||
+            status == Account.State.AIRPLANE_MODE || status == Account.State.MISSING_INTERNET_PERMISSION
+        ) {
+            connectingAccount = false
+            when (status) {
+                Account.State.UNAUTHORIZED -> {
+                    passwordError = getString(R.string.onboarding_incorrect_login)
+                    stateMessage = null
+                }
+                Account.State.REGISTRATION_CONFLICT -> {
+                    addressError = getString(status.readableId)
+                    stateMessage = null
+                }
+                Account.State.SERVER_NOT_FOUND -> {
+                    if (hostname.isNotBlank()) serverError = getString(status.readableId)
+                    else addressError = getString(status.readableId)
+                    stateMessage = null
+                }
+                else -> stateMessage = getString(status.readableId)
+            }
+        }
         if (phase == 0 && account.isOnlineAndConnected && !checkingAvatar) {
             checkingAvatar = true
             val connection = account.getXmppConnection()
