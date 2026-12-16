@@ -118,6 +118,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
     private var selectedChannel by mutableStateOf(UpdateChannel.fromVersion(BuildConfig.VERSION_NAME) ?: UpdateChannel.STABLE)
     private var channelInitialized by mutableStateOf(false)
     private var checkingAvatar = false
+    private var connectingAccount by mutableStateOf(false)
     private var avatarUri by mutableStateOf<Uri?>(null)
     private var contactsOnly by mutableStateOf(false)
     private var privacyTouched by mutableStateOf(false)
@@ -221,8 +222,10 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                 ) {}
                 val accountOptionOpen = phase == 0 && (creating != null || simulatedAccountRoute != null)
                 val closeAccountOption = {
-                    creating = null
-                    simulatedAccountRoute = null
+                    if (!connectingAccount) {
+                        creating = null
+                        simulatedAccountRoute = null
+                    }
                 }
                 androidx.activity.compose.BackHandler(enabled = accountOptionOpen, onBack = closeAccountOption)
                 val (backMotion, previousStep) = rememberPredictiveBackMotion(
@@ -379,7 +382,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                             port = port,
                             onPortChange = { port = it; serverError = null },
                             serverError = serverError,
-                            formEnabled = backendReady || simulateAccountSetup,
+                            formEnabled = (backendReady || simulateAccountSetup) && !connectingAccount,
                             onCreate = { creating = true },
                             onLogIn = { creating = false },
                             onRestore = {
@@ -395,13 +398,15 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                             modifier = Modifier.weight(1f),
                         )
                         if (creating != null || simulatedAccountRoute != null) {
+                            if (!connectingAccount) stateMessage?.let { Text(it) }
                             OnboardingNavigationDock(
                                 progress = 0.1f, animation = progressAnimation,
                                 previousLabel = stringResource(R.string.back),
                                 onPrevious = closeAccountOption,
-                                nextLabel = stringResource(R.string.next),
+                                previousEnabled = !connectingAccount,
+                                nextLabel = stringResource(if (connectingAccount) R.string.account_status_connecting else R.string.next),
                                 onNext = { creating?.let(::submit) ?: completeSimulatedAccountRoute() },
-                                nextEnabled = backendReady || simulateAccountSetup,
+                                nextEnabled = (backendReady || simulateAccountSetup) && !connectingAccount,
                             )
                         }
                     } else if (mode == null) {
@@ -556,6 +561,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
     }
 
     private fun submit(register: Boolean) {
+        if (connectingAccount) return
         if (simulateAccountSetup) {
             // The credentials deliberately go nowhere. From the avatar page onward, however,
             // work against the developer's real account so settings and permissions can be
@@ -580,7 +586,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                 pending = result.account
                 pendingJid = result.account.jid.asBareJid().toString()
                 preAuth = null // Already attached to the account if the server needs it.
-                password = ""
+                connectingAccount = true
                 refreshUiReal()
             }
             OnboardingAccountController.Result.InvalidAddress -> addressError = getString(if (register) R.string.invalid_username else R.string.invalid_jid)
@@ -722,10 +728,15 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
         val account = pending ?: return
         if (phase == 1 && account.isOnlineAndConnected) loadAvatarPrivacy(account)
         stateMessage = getString(account.status.readableId)
+        if (phase == 0 && (account.status.isError || account.status == Account.State.NO_INTERNET ||
+                account.status == Account.State.AIRPLANE_MODE)
+        ) connectingAccount = false
         if (phase == 0 && account.isOnlineAndConnected && !checkingAvatar) {
             checkingAvatar = true
             val connection = account.getXmppConnection()
             if (!connection.getManager(PepManager::class.java).isAvailable()) {
+                connectingAccount = false
+                password = ""
                 phase = 2
                 return
             }
@@ -733,6 +744,8 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
             avatar.addListener({
                 val hasAvatar = try { avatar.get(); true } catch (_: Exception) { false }
                 runOnUiThread {
+                    connectingAccount = false
+                    password = ""
                     avatarStepAvailable = !hasAvatar
                     phase = if (hasAvatar) 2 else 1
                     stateMessage = null

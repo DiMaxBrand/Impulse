@@ -60,7 +60,6 @@ internal fun RotatableOnboardingLogo(modifier: Modifier = Modifier) {
         contentDescription = null,
         modifier = modifier
             .size(120.dp)
-            .graphicsLayer { rotationZ = rotation }
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = { point ->
@@ -92,7 +91,8 @@ internal fun RotatableOnboardingLogo(modifier: Modifier = Modifier) {
                     onDragCancel = { tailEngaged = false; springBack = springToZero(scope, rotation) { rotation = it } },
                     onDragEnd = { tailEngaged = false; springBack = springToZero(scope, rotation) { rotation = it } },
                 )
-            },
+            }
+            .graphicsLayer { rotationZ = rotation },
     )
 }
 

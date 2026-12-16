@@ -11,7 +11,13 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -32,10 +38,12 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -277,6 +285,11 @@ private fun FocusedAccountOverlay(
     certificateEnabled: Boolean,
     modifier: Modifier,
 ) {
+    val blurRadius by animateDpAsState(
+        targetValue = if (creating == null || AppearanceState.noMotion) 0.dp else 18.dp,
+        animationSpec = tween(320),
+        label = "account_background_blur",
+    )
     SharedTransitionLayout(modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = creating,
@@ -296,13 +309,14 @@ private fun FocusedAccountOverlay(
             if (selected == null) {
                 OnboardingStartOptions(
                     onCreate, onLogIn, onRestore, onQr, onCertificate, certificateEnabled,
+                    modifier = Modifier.onboardingBackdropBlur(blurRadius),
                     choiceModifier = { choiceBounds(it) },
                 )
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     OnboardingStartOptions(
                         {}, {}, {}, {}, {}, false,
-                        modifier = Modifier.fillMaxSize().blur(18.dp),
+                        modifier = Modifier.fillMaxSize().onboardingBackdropBlur(blurRadius),
                         choiceModifier = { choice -> Modifier.alpha(if (choice == selected) 0f else 1f) },
                     )
                     Box(Modifier.fillMaxSize().clickable(onClick = {}))
@@ -327,4 +341,23 @@ private fun FocusedAccountOverlay(
             }
         }
     }
+}
+
+private fun Modifier.onboardingBackdropBlur(radius: androidx.compose.ui.unit.Dp): Modifier {
+    if (radius.value <= 0f) return this
+    val feather = (radius.value / 18f).coerceIn(0f, 1f)
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 1f - feather),
+                    0.045f to Color.Black,
+                    0.955f to Color.Black,
+                    1f to Color.Black.copy(alpha = 1f - feather),
+                ),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+        .blur(radius, edgeTreatment = BlurredEdgeTreatment.Unbounded)
 }
