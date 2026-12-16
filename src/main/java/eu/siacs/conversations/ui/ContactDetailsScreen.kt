@@ -106,6 +106,8 @@ import eu.siacs.conversations.ui.glass.LiquidGlassButton
 import eu.siacs.conversations.ui.glass.rememberGlassStack
 import eu.siacs.conversations.ui.util.Attachment
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.min
@@ -326,14 +328,25 @@ internal fun ProfileDetailsLayout(
             }
         }
 
-        // After a scroll that stops half-way through the head's range it settles on the nearest of its three states.
-        LaunchedEffect(scroll.isScrollInProgress) {
-            if (scroll.isScrollInProgress) return@LaunchedEffect
-            val v = scroll.value
+        // Observe idle without keying the effect on isScrollInProgress. animateScrollTo
+        // itself sets that flag, so using it as a key cancels the settle as soon as it starts.
+        LaunchedEffect(scroll, metrics.toCircle, metrics.toCamera) {
             val stops = listOf(0, metrics.toCircle.toInt(), metrics.toCamera.toInt())
-            if (v in 1 until stops.last()) {
-                val nearest = stops.minByOrNull { kotlin.math.abs(it - v) } ?: v
-                if (nearest != v) scroll.animateScrollTo(nearest, spring(dampingRatio = 0.85f, stiffness = 220f))
+            snapshotFlow { scroll.isScrollInProgress }.collect { scrolling ->
+                if (scrolling || AppearanceState.noMotion) return@collect
+                val position = scroll.value
+                if (position !in 1 until stops.last()) return@collect
+                val nearest = stops.minByOrNull { kotlin.math.abs(it - position) } ?: position
+                if (nearest == position) return@collect
+                // A new drag can cancel the scroll mutation without stopping this observer.
+                coroutineScope {
+                    launch {
+                        scroll.animateScrollTo(
+                            nearest,
+                            spring(dampingRatio = 1f, stiffness = 22f, visibilityThreshold = 0.5f),
+                        )
+                    }.join()
+                }
             }
         }
 
