@@ -106,6 +106,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
     private var passwordError by mutableStateOf<String?>(null)
     private var stateMessage by mutableStateOf<String?>(null)
     private var updateMessage by mutableStateOf<String?>(null)
+    private var checkAfterSetup by mutableStateOf(false)
     private var checkingUpdate by mutableStateOf(false)
     private var confirmDowngrade by mutableStateOf(false)
     private var pending: Account? = null
@@ -148,6 +149,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
         phase = savedInstanceState?.getInt("phase") ?: 0
         tourPage = savedInstanceState?.getInt("tour_page") ?: 0
         selectedChannel = savedInstanceState?.getString("selected_channel")?.let(UpdateChannel::fromId) ?: selectedChannel
+        checkAfterSetup = savedInstanceState?.getBoolean("check_after_setup") ?: false
         channelInitialized = savedInstanceState?.getBoolean("channel_initialized") ?: false
         avatarUri = savedInstanceState?.getString("avatar_uri")?.let(Uri::parse)
         contactsOnly = savedInstanceState?.getBoolean("contacts_only") ?: false
@@ -186,6 +188,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                 inviteUri = checkpoint.inviteUri ?: inviteUri
                 selectedChannel = checkpoint.channel
                 channelInitialized = checkpoint.channelInitialized
+                checkAfterSetup = checkpoint.checkAfterSetup
                 avatarUri = checkpoint.avatarUri?.let(Uri::parse)
                 contactsOnly = checkpoint.contactsOnly
                 privacyTouched = checkpoint.privacyTouched
@@ -213,7 +216,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                 LaunchedEffect(Unit) {
                     snapshotFlow {
                         if (completed || previewFlow) null else OnboardingSession.Checkpoint(phase, tourPage, creating, registrationDomain, preAuth,
-                            address, hostname, port, pendingJid, inviteUri, selectedChannel, channelInitialized, avatarUri?.toString(), contactsOnly, privacyTouched, avatarStepAvailable)
+                            address, hostname, port, pendingJid, inviteUri, selectedChannel, channelInitialized, avatarUri?.toString(), contactsOnly, privacyTouched, avatarStepAvailable, checkAfterSetup)
                     }.collect { checkpoint -> if (checkpoint != null && !completed) session.save(checkpoint) }
                 }
                 // Account setup has already committed at this point.
@@ -348,18 +351,26 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                                 preferences.clearPending()
                                 preferences.clearDownload()
                                 updateMessage = null
+                                checkAfterSetup = false
                             }
                             selectedChannel = channel
-                        }, onUpdateNow = { checkForUpdate() }, modifier = Modifier.weight(1f))
+                        }, onUpdateNow = { checkForUpdate() }, onUpdateLater = {
+                            if (!checkingUpdate) {
+                                checkAfterSetup = true
+                                phase = 5
+                            }
+                        }, modifier = Modifier.weight(1f))
                         updateMessage?.let { Text(it) }
                         OnboardingNavigationDock(
                             progress = (ONBOARDING_TOUR_PAGES + 3f) / (ONBOARDING_TOUR_PAGES + 5), animation = progressAnimation,
                             previousLabel = stringResource(R.string.back), onPrevious = previousStep,
-                            nextLabel = stringResource(R.string.next), onNext = { phase = 5 },
+                            nextLabel = stringResource(R.string.next), onNext = { phase = 5 }, nextEnabled = !checkingUpdate,
                         )
                     } else if (stage == 6) {
                         Text(stringResource(R.string.welcome_get_started))
-                        Button(onClick = ::completeOnboarding, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.welcome_get_started)) }
+                        Button(onClick = ::completeOnboarding, shapes = ButtonDefaults.shapes()) {
+                            Text(stringResource(R.string.welcome_get_started))
+                        }
                     } else if (stage == 0) {
                         OnboardingAccountEntryStack(
                             creating = creating,
@@ -540,6 +551,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
         }
         completed = true
         session.clear()
+        if (checkAfterSetup) OnboardingSession.deferUpdateCheck(this)
         eu.siacs.conversations.utils.OnboardingPreferences(this).completeWelcome()
         inviteUri?.let { intent.putExtra(StartConversationActivity.EXTRA_INVITE_URI, it) }
         startActivity(StartConversationActivity.startOrConversationsActivity(this, pending))
@@ -600,7 +612,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
 
     private fun saveCheckpoint() {
         if (!completed && !previewFlow) session.save(OnboardingSession.Checkpoint(phase, tourPage, creating, registrationDomain, preAuth, address,
-            hostname, port, pendingJid, inviteUri, selectedChannel, channelInitialized, avatarUri?.toString(), contactsOnly, privacyTouched, avatarStepAvailable))
+            hostname, port, pendingJid, inviteUri, selectedChannel, channelInitialized, avatarUri?.toString(), contactsOnly, privacyTouched, avatarStepAvailable, checkAfterSetup))
     }
 
     private fun openUpdates() {
@@ -849,6 +861,7 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
         outState.putInt("tour_page", tourPage)
         outState.putString("selected_channel", selectedChannel.id)
         outState.putBoolean("channel_initialized", channelInitialized)
+        outState.putBoolean("check_after_setup", checkAfterSetup)
         outState.putString("avatar_uri", avatarUri?.toString())
         outState.putBoolean("contacts_only", contactsOnly)
         outState.putBoolean("privacy_touched", privacyTouched)

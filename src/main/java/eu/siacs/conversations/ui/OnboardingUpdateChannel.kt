@@ -16,6 +16,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,23 +37,47 @@ internal fun OnboardingUpdateChannel(
     selected: UpdateChannel,
     onChoose: (channel: UpdateChannel, gradual: Boolean) -> Unit,
     onUpdateNow: () -> Unit,
+    onUpdateLater: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val installed = remember(installedVersion) { UpdateChannel.fromVersion(installedVersion) }
     var pending by remember { mutableStateOf<UpdateChannel?>(null) }
-    var offerUpdate by remember { mutableStateOf(false) }
-    Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    var offerUpdate by rememberSaveable { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    LaunchedEffect(offerUpdate, pending) { scroll.scrollTo(0) }
+    androidx.activity.compose.BackHandler(enabled = offerUpdate || pending != null) {
+        offerUpdate = false
+        pending = null
+    }
+    Column(modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.onboarding_updates_title), style = MaterialTheme.typography.headlineMedium)
         Text(stringResource(R.string.onboarding_updates_description), style = MaterialTheme.typography.bodyLarge)
         // Selecting a more stable channel deliberately replaces this content with a method
         // choice. Keeping it in one animated slot prevents a second card from being pushed below
         // the four channel choices on shorter phones.
         AnimatedContent(
-            targetState = pending,
+            targetState = pending to offerUpdate,
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "onboarding_channel_method",
-        ) { transitionTarget ->
-            if (transitionTarget == null) {
+        ) { (transitionTarget, showOffer) ->
+            if (showOffer) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.onboarding_updates_offer), style = MaterialTheme.typography.titleLarge)
+                    TransitionCard(
+                        title = stringResource(R.string.updates_check_now),
+                        detail = stringResource(R.string.onboarding_check_now_detail),
+                        onClick = onUpdateNow,
+                    )
+                    TransitionCard(
+                        title = stringResource(R.string.onboarding_updates_later),
+                        detail = stringResource(R.string.onboarding_check_later_detail),
+                        onClick = onUpdateLater,
+                    )
+                    androidx.compose.material3.TextButton(onClick = { offerUpdate = false }) {
+                        Text(stringResource(R.string.back))
+                    }
+                }
+            } else if (transitionTarget == null) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     UpdateChannel.entries.forEach { channel ->
                         val description = when (channel) {
@@ -73,15 +99,7 @@ internal fun OnboardingUpdateChannel(
                         }
                         ChannelCard(channel, selected == channel, description, choose)
                     }
-                    if (offerUpdate) {
-                        Text(stringResource(R.string.onboarding_updates_offer), style = MaterialTheme.typography.bodyMedium)
-                        androidx.compose.material3.TextButton(onClick = { offerUpdate = false; onUpdateNow() }) {
-                            Text(stringResource(R.string.updates_check_now))
-                        }
-                        androidx.compose.material3.TextButton(onClick = { offerUpdate = false }) {
-                            Text(stringResource(R.string.onboarding_updates_later))
-                        }
-                    }
+
                 }
             } else {
                 val name = stringResource(channelDisplayName(transitionTarget))

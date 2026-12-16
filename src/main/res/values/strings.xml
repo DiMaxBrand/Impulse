@@ -1892,6 +1892,8 @@
     <string name="onboarding_avatar_contacts">Share only with contacts</string>
     <string name="onboarding_hide_password">Hide</string>
     <string name="onboarding_updates_description">Choose which releases you want to receive. You can change this later in Updates.</string>
+    <string name="onboarding_check_now_detail">Look for an update before continuing setup.</string>
+    <string name="onboarding_check_later_detail">Finish setup, then automatically check for an update.</string>
     <string name="onboarding_updates_offer">Check for an update now, or continue setup and check later.</string>
     <string name="onboarding_updates_later">Continue setup</string>
     <string name="update_transition_keep">Keep me updated</string>

@@ -1948,6 +1948,8 @@
     <string name="onboarding_avatar_contacts">Только для контактов</string>
     <string name="onboarding_hide_password">Скрыть</string>
     <string name="onboarding_updates_description">Выберите, какие версии вы хотите получать. Позже это можно изменить в разделе обновлений.</string>
+    <string name="onboarding_check_now_detail">Проверить обновления перед продолжением настройки.</string>
+    <string name="onboarding_check_later_detail">Автоматически проверить обновления после завершения настройки.</string>
     <string name="onboarding_updates_offer">Проверить обновления сейчас или продолжить настройку и проверить позже?</string>
     <string name="onboarding_updates_later">Продолжить настройку</string>
     <string name="update_transition_keep">Продолжать обновляться</string>

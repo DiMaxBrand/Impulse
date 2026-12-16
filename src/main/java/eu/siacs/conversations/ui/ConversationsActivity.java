@@ -130,6 +130,7 @@ public class ConversationsActivity extends QrCodeProcessingActivity
     private final PendingItem<ActivityResult> postponedActivityResult = new PendingItem<>();
     private ActivityConversationsBinding binding;
     private boolean mActivityPaused = true;
+    private boolean awaitingBatterySettings;
 
     private static boolean isViewOrShareIntent(Intent i) {
         Log.d(Config.LOGTAG, "action: " + (i == null ? null : i.getAction()));
@@ -214,10 +215,11 @@ public class ConversationsActivity extends QrCodeProcessingActivity
             if (ExceptionHelper.checkForCrash(this)) {
                 return;
             }
-            if (openBatteryOptimizationDialogIfNeeded()) {
+            if (awaitingBatterySettings || openBatteryOptimizationDialogIfNeeded()) {
                 return;
             }
             requestNotificationPermissionIfNeeded();
+            UpdateCheckHelper.checkAfterOnboarding(this, this::maybeShowUpdateSheet);
         }
     }
 
@@ -313,8 +315,10 @@ public class ConversationsActivity extends QrCodeProcessingActivity
                         final Uri uri = Uri.parse("package:" + getPackageName());
                         intent.setData(uri);
                         try {
+                            awaitingBatterySettings = true;
                             startActivityForResult(intent, REQUEST_BATTERY_OP);
                         } catch (final ActivityNotFoundException e) {
+                            awaitingBatterySettings = false;
                             Toast.makeText(
                                             this,
                                             R.string.device_does_not_support_battery_op,
@@ -322,7 +326,12 @@ public class ConversationsActivity extends QrCodeProcessingActivity
                                     .show();
                         }
                     });
-            builder.setOnDismissListener(dialog -> setNeverAskForBatteryOptimizationsAgain());
+            builder.setOnDismissListener(dialog -> {
+                setNeverAskForBatteryOptimizationsAgain();
+                if (!awaitingBatterySettings && !isFinishing() && !isDestroyed()) {
+                    UpdateCheckHelper.checkAfterOnboarding(this, this::maybeShowUpdateSheet);
+                }
+            });
             final AlertDialog dialog = builder.create();
             dialog.setCanceledOnTouchOutside(false);
             dialog.show();
@@ -404,6 +413,8 @@ public class ConversationsActivity extends QrCodeProcessingActivity
             handleNegativeActivityResult(activityResult.requestCode);
         }
         if (activityResult.requestCode == REQUEST_BATTERY_OP) {
+            awaitingBatterySettings = false;
+            UpdateCheckHelper.checkAfterOnboarding(this, this::maybeShowUpdateSheet);
             // the result code is always 0 even when battery permission were granted
             requestNotificationPermissionIfNeeded();
             XmppConnectionService.toggleForegroundService(xmppConnectionService);
@@ -668,7 +679,9 @@ public class ConversationsActivity extends QrCodeProcessingActivity
         // to prefs — checkOnLaunchIfEligible's own network fetch hasn't returned by the time it
         // returns, so a version detected by *this* check wouldn't show until some later resume
         // without the onChecked callback re-running the same logic once that fetch completes.
-        UpdateCheckHelper.checkOnLaunchIfEligible(this, this::maybeShowUpdateSheet);
+        if (!OnboardingSession.hasDeferredUpdateCheck(this)) {
+            UpdateCheckHelper.checkOnLaunchIfEligible(this, this::maybeShowUpdateSheet);
+        }
         // An install that was started before this launch has finished once the version differs: how
         // long it took goes into the "done in about" part of the next download's estimate.
         eu.siacs.conversations.update.UpdateTimingHistory.INSTANCE.markInstallDoneIfUpdated(this);

@@ -25,6 +25,7 @@ class OnboardingSession internal constructor(context: Context) {
         val contactsOnly: Boolean,
         val privacyTouched: Boolean,
         val avatarStepAvailable: Boolean,
+        val checkAfterSetup: Boolean = false,
     )
 
     fun read(defaultChannel: UpdateChannel): Checkpoint? {
@@ -38,6 +39,7 @@ class OnboardingSession internal constructor(context: Context) {
             prefs.getString("channel", null)?.let(UpdateChannel::fromId) ?: defaultChannel,
             prefs.getBoolean("channel_initialized", false), prefs.getString("avatar_uri", null),
             prefs.getBoolean("contacts_only", false), prefs.getBoolean("privacy_touched", false), prefs.getBoolean("avatar_step_available", false),
+            prefs.getBoolean("check_after_setup", false),
         )
     }
 
@@ -60,12 +62,25 @@ class OnboardingSession internal constructor(context: Context) {
             putBoolean("contacts_only", checkpoint.contactsOnly)
             putBoolean("privacy_touched", checkpoint.privacyTouched)
             putBoolean("avatar_step_available", checkpoint.avatarStepAvailable)
+            putBoolean("check_after_setup", checkpoint.checkAfterSetup)
         }
     }
 
     fun clear() { prefs.edit { clear() } }
 
     companion object {
+        private fun completionPrefs(context: Context) =
+            context.getSharedPreferences("onboarding_completion", Context.MODE_PRIVATE)
+
+        @JvmStatic fun deferUpdateCheck(context: Context) =
+            completionPrefs(context).edit { putBoolean("deferred_update_check", true) }
+
+        @JvmStatic fun hasDeferredUpdateCheck(context: Context): Boolean =
+            completionPrefs(context).getBoolean("deferred_update_check", false)
+
+        @JvmStatic fun clearDeferredUpdateCheck(context: Context) =
+            completionPrefs(context).edit { remove("deferred_update_check") }
+
         @JvmStatic fun isInProgress(context: Context): Boolean =
             context.getSharedPreferences("unified_onboarding_session", Context.MODE_PRIVATE).getBoolean("active", false)
 

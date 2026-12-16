@@ -56,6 +56,19 @@ object UpdateCheckHelper {
         }
     }
 
+    /** A one-off explicit onboarding request, consumed after the battery prompt resolves. */
+    @JvmStatic
+    fun checkAfterOnboarding(activity: AppCompatActivity, onChecked: Runnable) {
+        if (!eu.siacs.conversations.ui.OnboardingSession.hasDeferredUpdateCheck(activity)) return
+        eu.siacs.conversations.ui.OnboardingSession.clearDeferredUpdateCheck(activity)
+        val context = activity.applicationContext
+        UpdatePreferences(context).lastLaunchCheckAt = System.currentTimeMillis()
+        activity.lifecycleScope.launch {
+            withContext(Dispatchers.IO) { performCheck(context, forced = true) }
+            onChecked.run()
+        }
+    }
+
     /**
      * Marks the bug reports this phone sent as fixed when any release newer than the installed
      * one names their ID, and posts the one-time notification for the newly matched. Shared by
