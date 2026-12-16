@@ -445,6 +445,8 @@
     <string name="modified_conference_options">Настройки группы изменены!</string>
     <string name="could_not_modify_conference_options">Не удалось изменить настройки группы</string>
     <string name="never">Никогда</string>
+    <string name="choose_notification_mute_duration">Отключить уведомления…</string>
+    <string name="mute_until_reenabled">Отключить, пока я не включу снова</string>
     <string name="until_further_notice">Пока не включу</string>
     <string name="snooze">Повтор</string>
     <string name="reply">Ответить</string>

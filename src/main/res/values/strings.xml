@@ -456,6 +456,8 @@
     <string name="modified_conference_options">Modified group chat options!</string>
     <string name="could_not_modify_conference_options">Could not modify group chat options</string>
     <string name="never">Never</string>
+    <string name="choose_notification_mute_duration">Mute notifications…</string>
+    <string name="mute_until_reenabled">Mute until I turn them back on</string>
     <string name="until_further_notice">Until further notice</string>
     <string name="snooze">Snooze</string>
     <string name="reply">Reply</string>

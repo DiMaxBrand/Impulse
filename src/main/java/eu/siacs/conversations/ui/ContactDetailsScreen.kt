@@ -180,7 +180,11 @@ internal fun ProfileDetailsLayout(
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !AppearanceState.noMotion
 
     suspend fun returnToChat(events: kotlinx.coroutines.flow.Flow<BackEventCompat>? = null) {
-        if (backActive) return
+        if (backActive) {
+            // AndroidX still requires collection if this callback was already dispatched.
+            events?.collect {}
+            return
+        }
         var originY = 0f
         var committed = false
         var sawGesture = false

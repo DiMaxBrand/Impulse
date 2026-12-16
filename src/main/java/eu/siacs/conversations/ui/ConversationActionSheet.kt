@@ -1,6 +1,12 @@
 package eu.siacs.conversations.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -102,23 +108,11 @@ fun ConversationActionSheet(
             )
         } else {
             add(
-                SheetRow(R.drawable.ic_notifications_off_24dp, stringResource(R.string.disable_notifications)) {
+                SheetRow(R.drawable.ic_notifications_off_24dp, stringResource(R.string.choose_notification_mute_duration)) {
                     muteOpen = !muteOpen
                 },
             )
-            if (muteOpen) {
-                val durations = context.resources.getIntArray(R.array.mute_options_durations)
-                for (seconds in durations) {
-                    val label = if (seconds == -1) stringResource(R.string.until_further_notice)
-                    else TimeFrameUtils.resolve(context, 1000L * seconds).toString()
-                    add(
-                        SheetRow(R.drawable.ic_notifications_paused_24dp, label) {
-                            val till = if (seconds == -1) Long.MAX_VALUE else System.currentTimeMillis() + seconds * 1000L
-                            finish { actions.setMutedTill(conversation, till) }
-                        },
-                    )
-                }
-            }
+
         }
         if (hasUnread) {
             add(
@@ -145,7 +139,7 @@ fun ConversationActionSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Text(
                 text = conversation.getName().toString(),
                 style = MaterialTheme.typography.titleLarge,
@@ -162,6 +156,35 @@ fun ConversationActionSheet(
                         else -> GroupPosition.MIDDLE
                     }
                     SheetRowItem(row, position)
+                    if (index == 1 && !muted) {
+                        AnimatedVisibility(
+                            visible = muteOpen,
+                            enter = expandVertically(animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f)),
+                            exit = shrinkVertically(animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f)),
+                        ) {
+                            val durations = remember(context) {
+                                context.resources.getIntArray(R.array.mute_options_durations)
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                for (seconds in durations) {
+                                    val indefinite = seconds == -1
+                                    val label = if (indefinite) stringResource(R.string.mute_until_reenabled)
+                                    else TimeFrameUtils.resolve(context, seconds * 1000L).toString()
+                                    SheetRowItem(
+                                        SheetRow(
+                                            if (indefinite) R.drawable.ic_notifications_off_24dp else R.drawable.ic_notifications_paused_24dp,
+                                            label,
+                                        ) {
+                                            val until = if (indefinite) Long.MAX_VALUE
+                                            else System.currentTimeMillis() + seconds * 1000L
+                                            finish { actions.setMutedTill(conversation, until) }
+                                        },
+                                        GroupPosition.MIDDLE,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

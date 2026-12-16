@@ -181,8 +181,11 @@ internal fun <Page : Enum<Page>> ScreenPredictiveBack(
     var direction by remember(current) { mutableFloatStateOf(1f) }
 
     suspend fun returnToPrevious(events: Flow<BackEventCompat>? = null) {
-        val destination = previous ?: return
-        if (active) return
+        val destination = previous
+        if (destination == null || active) {
+            events?.collect {}
+            return
+        }
         var originY = 0f
         try {
             if (events == null && !AppearanceState.noMotion) {
@@ -270,7 +273,10 @@ internal fun rememberPredictiveBackMotion(
     val performBack by rememberUpdatedState(onBack)
 
     suspend fun returnToPrevious(events: Flow<BackEventCompat>? = null) {
-        if (active) return
+        if (active) {
+            events?.collect {}
+            return
+        }
         var originY = 0f
         try {
             events?.collect { event ->
