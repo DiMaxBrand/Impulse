@@ -1751,6 +1751,12 @@
     <string name="developer_options_rearm_done">Готово</string>
     <string name="resent_card_title">Сообщение отправлено повторно</string>
     <string name="resent_card_text">Одно из ваших сообщений сначала не ушло, скорее всего из-за нестабильной связи. Оно было отправлено повторно автоматически и осталось там, где вы его написали, выше более новых сообщений.</string>
+    <string name="reaction_jump_close">Закрыть</string>
+    <string name="reaction_jump_dismiss">Скрыть</string>
+    <string name="reaction_jump_scroll">Перейти</string>
+    <string name="reaction_jump_button">Перейти к новым реакциям</string>
+    <string name="reaction_jump_help_title">Новые реакции</string>
+    <string name="reaction_jump_help_body">Кто-то отреагировал на сообщение за пределами экрана. Нажмите на сердечко, чтобы перейти к ближайшему сообщению с новой реакцией.</string>
     <string name="resent_card_got_it">Понятно</string>
     <!-- Appearance screen -->
     <string name="appearance_screen_title">Внешний вид</string>

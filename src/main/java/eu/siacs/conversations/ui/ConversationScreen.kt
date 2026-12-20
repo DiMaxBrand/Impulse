@@ -211,6 +211,8 @@ sealed class RecordingUiState {
     data class Active(val elapsedMs: Long, val paused: Boolean) : RecordingUiState()
 }
 
+internal enum class ReactionHelpAction { DISMISS, SCROLL }
+
 /** Observable state for the Compose conversation screen. */
 class ConversationScreenState {
     internal val sendLaunches = SendLaunchState()
@@ -241,6 +243,8 @@ class ConversationScreenState {
     internal val pinnedBannerVisible = mutableStateOf(false)
     // The "a message was sent again automatically" card (expanded from the scroll button).
     internal val resentCardVisible = mutableStateOf(false)
+    internal val reactionHelpVisible = mutableStateOf(false)
+    internal val reactionHelpAction = mutableStateOf<ReactionHelpAction?>(null)
     internal val showPinnedMessagesOverlay = mutableStateOf(false)
     // The support-only "Track for this person" card (see TrackItemCard.kt).
     internal val trackCardVisible = mutableStateOf(false)
@@ -1309,6 +1313,53 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                 listener.onTrackForContact(kind, en, ru, check)
             },
         )
+        val reactionHelp = state.reactionHelpVisible.value
+        LaunchedEffect(conversation?.getUuid()) {
+            state.reactionHelpVisible.value = false
+            state.reactionHelpAction.value = null
+        }
+        val closeReactionHelp = { state.reactionHelpVisible.value = false }
+        val reactionHelpBack = rememberOverlayBackProgress(reactionHelp, onDismiss = closeReactionHelp)
+        val reactionScrim by animateFloatAsState(
+            if (reactionHelp) 0.32f else 0f,
+            label = "reaction_help_scrim",
+        )
+        if (reactionScrim > 0f) {
+            Box(Modifier.fillMaxSize().predictiveScrim(reactionHelpBack)
+                .background(Color.Black.copy(alpha = reactionScrim))
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    onClick = closeReactionHelp,
+                ))
+        }
+        AnimatedVisibility(visible = reactionHelp, enter = EnterTransition.None, exit = ExitTransition.None) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                ChatNoticeCard(
+                    onGotIt = closeReactionHelp,
+                    title = R.string.reaction_jump_help_title,
+                    body = R.string.reaction_jump_help_body,
+                    icon = R.drawable.ic_favorite_24dp,
+                    primary = true,
+                    actions = {
+                        ReactionHelpButtons(
+                            onClose = closeReactionHelp,
+                            onAction = { action ->
+                                state.reactionHelpAction.value = action
+                                closeReactionHelp()
+                            },
+                        )
+                    },
+                    modifier = Modifier.predictiveOverlayMotion(reactionHelpBack).sharedBounds(
+                        rememberSharedContentState("reaction_jump_help"),
+                        animatedVisibilityScope = this@AnimatedVisibility,
+                        boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                            spring(stiffness = 380f, dampingRatio = 0.8f)
+                        },
+                    ),
+                )
+            }
+        }
         // "A message was sent again automatically": expands out of the scroll button.
         val resentVisible = state.resentCardVisible.value
         val resentScrim by animateFloatAsState(
@@ -1334,7 +1385,7 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
             exit = ExitTransition.None,
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                ResentMessageCard(
+                ChatNoticeCard(
                     onGotIt = {
                         // Acknowledge, close, then take the user to the message and highlight it.
                         val resent = state.messages.value.lastOrNull {
@@ -3384,14 +3435,45 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
                 state.pendingReactions[uuid] = (state.pendingReactions[uuid] ?: emptySet()) + fresh
             }
         }
-        // Scrolling a pending message into view counts as seeing it.
-        LaunchedEffect(Unit) {
-            snapshotFlow { listState.layoutInfo.visibleItemsInfo.size to listState.firstVisibleItemIndex }
-                .collect {
+        // Only a manual scroll acknowledges other alerts revealed by a reaction jump.
+        var preserveReactionQueue by remember(conversation?.getUuid()) { mutableStateOf(false) }
+        LaunchedEffect(conversation?.getUuid()) {
+            snapshotFlow {
+                Triple(listState.layoutInfo.visibleItemsInfo.size, listState.firstVisibleItemIndex, draggingMessages)
+            }.collect { (_, _, dragging) ->
+                if (dragging) preserveReactionQueue = false
+                if (!preserveReactionQueue && state.requestScrollToUuid.value == null) {
                     state.pendingReactions.keys.toList().forEach { if (isOnScreen(it)) state.pendingReactions.remove(it) }
                 }
+            }
         }
-        val heartUuid: String? = state.pendingReactions.keys.firstOrNull()
+        val hasPendingReactions = state.pendingReactions.isNotEmpty()
+        fun handleNearestReaction(scroll: Boolean) {
+            val leading = latestLeadingCount.value
+            val visible = listState.layoutInfo.visibleItemsInfo.map { it.index - leading }
+            val first = visible.minOrNull() ?: return
+            val last = visible.maxOrNull() ?: return
+            val uuid = state.pendingReactions.keys
+                .mapNotNull { id -> itemIndexOf(id).takeIf { it >= 0 }?.let { id to it } }
+                .minByOrNull { (_, index) -> when {
+                    index < first -> first - index
+                    index > last -> index - last
+                    else -> 0
+                } }?.first ?: return
+            val emojis = state.pendingReactions.remove(uuid).orEmpty()
+            if (scroll) {
+                preserveReactionQueue = true
+                state.pendingBlink = uuid to emojis
+                state.requestScrollToUuid.value = uuid
+            }
+        }
+        val reactionAction = state.reactionHelpAction.value
+        LaunchedEffect(reactionAction) {
+            if (reactionAction != null) {
+                state.reactionHelpAction.value = null
+                handleNearestReaction(scroll = reactionAction == ReactionHelpAction.SCROLL)
+            }
+        }
         val showScrollToBottom by
             remember { androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex > 2 } }
         // A message of mine that failed and was sent again automatically keeps its original
@@ -3434,91 +3516,120 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
                 }
             }
         val resentMode = resentUuid != null && resentOffScreen
-        val heartMode = !resentMode && heartUuid != null
-        AnimatedVisibility(
-            visible = (showScrollToBottom || resentMode || heartMode) && !state.resentCardVisible.value,
-            enter = scaleIn(),
-            exit = scaleOut(),
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).padding(bottom = bottomInset),
         ) {
-            Box(
-                modifier =
-                    if (resentMode) {
-                        // Source of the container transform into the explanation card.
-                        Modifier.sharedBounds(
-                            rememberSharedContentState("resent_card"),
-                            animatedVisibilityScope = this@AnimatedVisibility,
-                            enter = fadeIn(spring(stiffness = 1600f, dampingRatio = 1.0f)),
-                            exit = fadeOut(spring(stiffness = 1600f, dampingRatio = 1.0f)),
-                            boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
-                                spring(stiffness = 380f, dampingRatio = 0.8f)
-                            },
-                            resizeMode =
-                                androidx.compose.animation.SharedTransitionScope.ResizeMode
-                                    .RemeasureToBounds,
-                        )
-                    } else {
-                        Modifier
-                    }
+            AnimatedVisibility(
+                visible = hasPendingReactions && !state.reactionHelpVisible.value && !state.resentCardVisible.value,
+                enter = scaleIn(),
+                exit = scaleOut(),
             ) {
-                SmallFloatingActionButton(
-                    onClick = {
-                        if (resentMode) {
-                            state.resentCardVisible.value = true
-                            return@SmallFloatingActionButton
-                        }
-                        if (heartMode && heartUuid != null) {
-                            val emojis = state.pendingReactions.remove(heartUuid) ?: emptySet()
-                            state.pendingBlink = heartUuid to emojis
-                            state.requestScrollToUuid.value = heartUuid
-                            return@SmallFloatingActionButton
-                        }
-                        // Cleared so the fling detector doesn't also fire on arrival with a stale
-                        // speed; the band is triggered explicitly once the scroll has landed.
-                        flingSpeed[0] = 0f
-                        state.messages.value.lastOrNull()?.getUuid()?.let {
-                            state.requestScrollToUuid.value = it
-                        }
+                Box(Modifier.sharedBounds(
+                    rememberSharedContentState("reaction_jump_help"),
+                    animatedVisibilityScope = this@AnimatedVisibility,
+                    boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                        spring(stiffness = 380f, dampingRatio = 0.8f)
                     },
-                    containerColor =
-                        if (resentMode) MaterialTheme.colorScheme.tertiaryContainer
-                        else if (heartMode) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    Icon(
-                        painter =
-                            painterResource(
-                                if (resentMode) R.drawable.ic_error_24dp
-                                else if (heartMode) R.drawable.ic_favorite_24dp
-                                else R.drawable.ic_keyboard_double_arrow_down_24dp
-                            ),
-                        contentDescription = null,
-                        tint =
-                            if (resentMode) MaterialTheme.colorScheme.onTertiaryContainer
-                            else if (heartMode) MaterialTheme.colorScheme.onPrimaryContainer
-                            else androidx.compose.material3.LocalContentColor.current,
-                    )
-                }
-                val badge = if (heartMode) state.pendingReactions.size.takeIf { it > 1 } ?: 0
-                            else state.unreadCount.intValue
-                val unread = badge
-                if (unread > 0 && !resentMode) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier =
-                            Modifier.align(Alignment.TopEnd)
-                                .size(18.dp)
-                                .background(MaterialTheme.colorScheme.primary, CircleShape),
+                )) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shadowElevation = 4.dp,
                     ) {
-                        Text(
-                            text = if (unread > 99) "99+" else unread.toString(),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            style = MaterialTheme.typography.labelSmall,
+                        Box(
+                            Modifier.size(48.dp).combinedClickable(
+                                role = androidx.compose.ui.semantics.Role.Button,
+                                onClick = { handleNearestReaction(scroll = true) },
+                                onLongClickLabel = stringResource(R.string.reaction_jump_help_title),
+                                onLongClick = { state.reactionHelpVisible.value = true },
+                            ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_favorite_24dp),
+                                stringResource(R.string.reaction_jump_button))
+                        }
+                    }
+                    ReactionJumpBadge(state.pendingReactions.size.takeIf { it > 1 } ?: 0,
+                        Modifier.align(Alignment.TopEnd))
+                }
+            }
+            AnimatedVisibility(
+                visible = (showScrollToBottom || resentMode) && !state.resentCardVisible.value,
+                enter = scaleIn(),
+                exit = scaleOut(),
+            ) {
+                Box(
+                    modifier =
+                        if (resentMode) {
+                            // Source of the container transform into the explanation card.
+                            Modifier.sharedBounds(
+                                rememberSharedContentState("resent_card"),
+                                animatedVisibilityScope = this@AnimatedVisibility,
+                                enter = fadeIn(spring(stiffness = 1600f, dampingRatio = 1.0f)),
+                                exit = fadeOut(spring(stiffness = 1600f, dampingRatio = 1.0f)),
+                                boundsTransform = androidx.compose.animation.BoundsTransform { _, _ ->
+                                    spring(stiffness = 380f, dampingRatio = 0.8f)
+                                },
+                                resizeMode =
+                                    androidx.compose.animation.SharedTransitionScope.ResizeMode
+                                        .RemeasureToBounds,
+                            )
+                        } else {
+                            Modifier
+                        }
+                ) {
+                    SmallFloatingActionButton(
+                        onClick = {
+                            if (resentMode) {
+                                state.resentCardVisible.value = true
+                                return@SmallFloatingActionButton
+                            }
+                            // Cleared so the fling detector doesn't also fire on arrival with a stale
+                            // speed; the band is triggered explicitly once the scroll has landed.
+                            flingSpeed[0] = 0f
+                            preserveReactionQueue = false
+                            state.messages.value.lastOrNull()?.getUuid()?.let {
+                                state.requestScrollToUuid.value = it
+                            }
+                        },
+                        containerColor =
+                            if (resentMode) MaterialTheme.colorScheme.tertiaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Icon(
+                            painter =
+                                painterResource(
+                                    if (resentMode) R.drawable.ic_error_24dp
+                                    else R.drawable.ic_keyboard_double_arrow_down_24dp
+                                ),
+                            contentDescription = null,
+                            tint =
+                                if (resentMode) MaterialTheme.colorScheme.onTertiaryContainer
+                                else androidx.compose.material3.LocalContentColor.current,
                         )
                     }
+                    if (!resentMode) ReactionJumpBadge(state.unreadCount.intValue, Modifier.align(Alignment.TopEnd))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReactionJumpBadge(count: Int, modifier: Modifier = Modifier) {
+    if (count <= 0) return
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.size(18.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+    ) {
+        Text(
+            text = if (count > 99) "99+" else count.toString(),
+            color = MaterialTheme.colorScheme.onPrimary,
+            style = MaterialTheme.typography.labelSmall,
+        )
     }
 }
 
@@ -3528,7 +3639,15 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
  * one highlighted "Got it" that closes the card and takes the user to that message.
  */
 @Composable
-private fun ResentMessageCard(onGotIt: () -> Unit, modifier: Modifier = Modifier) {
+private fun ChatNoticeCard(
+    onGotIt: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: Int = R.string.resent_card_title,
+    body: Int = R.string.resent_card_text,
+    icon: Int = R.drawable.ic_error_24dp,
+    primary: Boolean = false,
+    actions: (@Composable () -> Unit)? = null,
+) {
     Surface(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -3547,39 +3666,61 @@ private fun ResentMessageCard(onGotIt: () -> Unit, modifier: Modifier = Modifier
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.tertiaryContainer,
+                color = if (primary) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
                 modifier = Modifier.size(72.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_error_24dp),
+                        painter = painterResource(icon),
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        tint = if (primary) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier.size(36.dp),
                     )
                 }
             }
             Spacer(Modifier.height(16.dp))
             Text(
-                text = stringResource(R.string.resent_card_title),
+                text = stringResource(title),
                 style = MaterialTheme.typography.headlineSmall,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = stringResource(R.string.resent_card_text),
+                text = stringResource(body),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Spacer(Modifier.height(24.dp))
-            androidx.compose.material3.Button(
+            if (actions != null) actions() else androidx.compose.material3.Button(
                 onClick = onGotIt,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) {
                 Text(stringResource(R.string.resent_card_got_it))
             }
         }
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ReactionHelpButtons(onClose: () -> Unit, onAction: (ReactionHelpAction) -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+    ) {
+        androidx.compose.material3.TextButton(
+            onClick = onClose,
+            shapes = androidx.compose.material3.ButtonDefaults.shapes(),
+        ) { Text(stringResource(R.string.reaction_jump_close)) }
+        androidx.compose.material3.FilledTonalButton(
+            onClick = { onAction(ReactionHelpAction.DISMISS) },
+            shapes = androidx.compose.material3.ButtonDefaults.shapes(),
+        ) { Text(stringResource(R.string.reaction_jump_dismiss)) }
+        androidx.compose.material3.Button(
+            onClick = { onAction(ReactionHelpAction.SCROLL) },
+            shapes = androidx.compose.material3.ButtonDefaults.shapes(),
+        ) { Text(stringResource(R.string.reaction_jump_scroll)) }
     }
 }
 

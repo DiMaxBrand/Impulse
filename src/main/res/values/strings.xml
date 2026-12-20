@@ -1695,6 +1695,12 @@
     <string name="developer_options_rearm_done">Done</string>
     <string name="resent_card_title">Message sent again</string>
     <string name="resent_card_text">One of your messages did not go through at first, probably because the connection was unstable. It was sent again automatically, and it stays where you wrote it, above newer messages.</string>
+    <string name="reaction_jump_close">Close</string>
+    <string name="reaction_jump_dismiss">Dismiss</string>
+    <string name="reaction_jump_scroll">Scroll</string>
+    <string name="reaction_jump_button">Jump to new reactions</string>
+    <string name="reaction_jump_help_title">New reactions</string>
+    <string name="reaction_jump_help_body">Someone reacted to a message outside your view. Tap the heart to jump to the closest message with a new reaction.</string>
     <string name="resent_card_got_it">Got it</string>
     <!-- Appearance screen -->
     <string name="appearance_screen_title">Appearance</string>
