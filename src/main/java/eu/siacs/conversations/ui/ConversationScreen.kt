@@ -3002,8 +3002,9 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
         }
     }
     val launchIds = state.sendLaunches.flights.map { it.uuid }
+    val readyLaunchIds = launchIds.filter { id -> items.any { it.key == id } }
     val draggingMessages by listState.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(launchIds, newestKey, conversation?.getUuid(), draggingMessages, jumping) {
+    LaunchedEffect(launchIds, readyLaunchIds, newestKey, conversation?.getUuid(), draggingMessages, jumping) {
         if (draggingMessages || jumping) {
             state.sendLaunches.clear(keepGeometry = true)
             return@LaunchedEffect
@@ -3015,6 +3016,19 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
             }
             // A rapid second send changes launchIds. Do not reposition the first row again.
             if (flight.prepared) continue
+            val current = latestItems.value
+            val index = current.indexOfFirst { it.key == flight.uuid }
+            // Wait for the message to enter the model. A key-preserving remeasure can
+            // leave its row below the keyboard until we scroll, even when we were at the end.
+            if (index < 0) continue
+            val firstVisible = listState.firstVisibleItemIndex
+            val dateRow = if (current.getOrNull(1) is ChatItem.DatePill) 1 else 0
+            if (index == 0 && state.requestScrollToUuid.value == null &&
+                hasPositioned.value && firstVisible <= latestLeadingCount.value + 1 + dateRow &&
+                state.sendLaunches.flights.none { it.splitReserved }) {
+                listState.scrollToItem(0)
+                androidx.compose.runtime.withFrameNanos { }
+            }
             val visible = kotlinx.coroutines.withTimeoutOrNull(300) {
                 snapshotFlow { listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == flight.uuid } }
                     .first { it != null }
@@ -3024,14 +3038,6 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
                 state.sendLaunches.finish(flight)
                 continue
             }
-            if (state.requestScrollToUuid.value == null &&
-                hasPositioned.value && listState.firstVisibleItemIndex <= 2 &&
-                state.sendLaunches.flights.none { it.splitReserved }) {
-                listState.scrollToItem(0)
-                androidx.compose.runtime.withFrameNanos { }
-            }
-            val current = latestItems.value
-            val index = current.indexOfFirst { it.key == flight.uuid }
             val above = index >= 0 && current.subList(index + 1, current.size).any { it is ChatItem.Msg || it is ChatItem.MediaGroup }
             val below = index > 0 && current.subList(0, index).any { it is ChatItem.Msg || it is ChatItem.MediaGroup }
             if (above && below && !flight.splitReserved) {
@@ -3063,7 +3069,9 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
         // worked for a same-day arrival: the previous newest message's index shifts to 2, not 1,
         // and silently failed the plain `<= 1` check every time a message crossed midnight.
         val extraForDatePill = if (items.getOrNull(1) is ChatItem.DatePill) 1 else 0
-        if (!jumping && state.requestScrollToUuid.value == null && hasPositioned.value && listState.firstVisibleItemIndex <= scheduledRowCount + 1 + extraForDatePill) {
+        if (!jumping && !draggingMessages && state.requestScrollToUuid.value == null &&
+            hasPositioned.value && listState.firstVisibleItemIndex <= latestLeadingCount.value + 1 + extraForDatePill
+        ) {
             requestScroll(0, 0f)
         }
     }
