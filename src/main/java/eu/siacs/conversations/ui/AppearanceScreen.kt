@@ -139,6 +139,7 @@ internal class AppearanceSettings(private val prefs: SharedPreferences, private 
     val theme = Str("theme", res.getString(R.string.theme))
     val textScale = Flt(AppearanceState.TEXT_SCALE, 1f)
     val datePills = Bool(AppearanceState.DATE_PILLS, true)
+    val dateLabelWeekday = Bool(AppearanceState.DATE_LABEL_WEEKDAY, false)
     val background = Str(AppearanceState.CHAT_BACKGROUND, "plain")
     val backgroundDim = Num(AppearanceState.CHAT_BACKGROUND_DIM, 30)
     val backgroundImage = Str(AppearanceState.CHAT_BACKGROUND_IMAGE, "")
@@ -538,6 +539,20 @@ private fun MainPage(
                     stringResource(R.string.appearance_date_pills_summary),
                     s.datePills.value,
                 ) { s.datePills.set(it) }
+                AnimatedVisibility(
+                    visible = s.datePills.value,
+                    enter = expandVertically(spring(stiffness = 380f, dampingRatio = 0.8f), expandFrom = Alignment.Top)
+                        + fadeIn(),
+                    exit = shrinkVertically(spring(stiffness = 380f, dampingRatio = 0.8f), shrinkTowards = Alignment.Top)
+                        + fadeOut(),
+                ) {
+                    SwitchRow(
+                        GroupPosition.MIDDLE, R.drawable.ic_calendar_month_24dp,
+                        stringResource(R.string.appearance_date_label_weekday),
+                        stringResource(R.string.appearance_date_label_weekday_summary),
+                        s.dateLabelWeekday.value,
+                    ) { s.dateLabelWeekday.set(it) }
+                }
                 SwitchRow(
                     GroupPosition.BOTTOM, R.drawable.ic_label_24dp,
                     stringResource(R.string.pref_show_dynamic_tags),

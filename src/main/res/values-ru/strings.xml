@@ -1769,6 +1769,8 @@
     <string name="appearance_preview_incoming">Как вам такой размер?</string>
     <string name="appearance_preview_outgoing">Мне нравится</string>
     <string name="appearance_date_pills">Метки с датой</string>
+    <string name="appearance_date_label_weekday">Показывать день недели</string>
+    <string name="appearance_date_label_weekday_summary">Добавлять день недели к дате</string>
     <string name="appearance_date_pills_summary">Показывать день между сообщениями</string>
     <string name="appearance_background">Фон чата</string>
     <string name="appearance_background_plain">Обычный</string>

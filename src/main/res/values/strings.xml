@@ -1713,6 +1713,8 @@
     <string name="appearance_preview_incoming">How does this size look?</string>
     <string name="appearance_preview_outgoing">Looks good to me</string>
     <string name="appearance_date_pills">Date labels</string>
+    <string name="appearance_date_label_weekday">Show weekday</string>
+    <string name="appearance_date_label_weekday_summary">Include the day of the week alongside the date</string>
     <string name="appearance_date_pills_summary">Show the day between messages</string>
     <string name="appearance_background">Chat background</string>
     <string name="appearance_background_plain">Plain</string>

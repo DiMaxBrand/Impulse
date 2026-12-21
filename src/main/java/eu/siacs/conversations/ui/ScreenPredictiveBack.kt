@@ -357,9 +357,16 @@ internal fun Modifier.predictiveOverlayMotion(
     progress: State<Float>,
     anchor: TransformOrigin = TransformOrigin.Center,
 ): Modifier = graphicsLayer {
-    val amount = progress.value
+    val amount = progress.value.coerceIn(0f, 1f)
+    val squircle = AppearanceState.predictiveBackStyle == PredictiveBackStyle.SQUIRCLE
     transformOrigin = anchor
-    scaleX = 1f - 0.10f * amount
+    if (squircle && amount > 0f) {
+        shape = SquircleBackShape
+        clip = true
+    } else {
+        clip = false
+    }
+    scaleX = 1f - (if (squircle) 0.20f else 0.10f) * amount
     scaleY = scaleX
     alpha = 1f - 0.15f * amount
 }

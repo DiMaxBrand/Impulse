@@ -46,6 +46,7 @@ enum class ChatBackground(val key: String) {
 object AppearanceState {
     const val TEXT_SCALE = "message_text_scale"
     const val DATE_PILLS = "show_date_pills"
+    const val DATE_LABEL_WEEKDAY = "date_label_weekday"
     const val HAPTICS = "haptic_feedback"
     const val CHAT_BACKGROUND = "chat_background"
     const val CHAT_BACKGROUND_DIM = "chat_background_dim"
@@ -58,6 +59,8 @@ object AppearanceState {
     var textScale by mutableFloatStateOf(1f)
         private set
     var showDatePills by mutableStateOf(true)
+        private set
+    var showDateLabelWeekday by mutableStateOf(false)
         private set
     var haptics by mutableStateOf(true)
         private set
@@ -119,6 +122,7 @@ object AppearanceState {
     private fun load(p: SharedPreferences) {
         textScale = p.getFloat(TEXT_SCALE, 1f).coerceIn(0.85f, 1.6f)
         showDatePills = p.getBoolean(DATE_PILLS, true)
+        showDateLabelWeekday = p.getBoolean(DATE_LABEL_WEEKDAY, false)
         haptics = p.getBoolean(HAPTICS, true)
         chatBackground = ChatBackground.fromKey(p.getString(CHAT_BACKGROUND, null))
         backgroundDim = p.getInt(CHAT_BACKGROUND_DIM, 30).coerceIn(0, 80)

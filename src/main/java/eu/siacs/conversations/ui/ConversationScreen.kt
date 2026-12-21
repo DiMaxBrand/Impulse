@@ -3972,37 +3972,34 @@ private fun LocalTimeForContactRow(
     }
 }
 
-@Composable
-internal fun formatDatePill(context: android.content.Context, timestamp: Long): String {
+internal fun formatDatePill(
+    context: android.content.Context,
+    timestamp: Long,
+    showWeekday: Boolean = false,
+): String {
     val now = java.util.Calendar.getInstance()
     val then = java.util.Calendar.getInstance().also { it.timeInMillis = timestamp }
-    val todayStart = now.clone() as java.util.Calendar
-    todayStart.set(java.util.Calendar.HOUR_OF_DAY, 0)
-    todayStart.set(java.util.Calendar.MINUTE, 0)
-    todayStart.set(java.util.Calendar.SECOND, 0)
-    todayStart.set(java.util.Calendar.MILLISECOND, 0)
-    val sevenDaysAgoStart = (todayStart.clone() as java.util.Calendar).also { it.add(java.util.Calendar.DAY_OF_YEAR, -6) }
-    return when {
-        timestamp >= todayStart.timeInMillis ->
-            context.getString(R.string.today)
-        timestamp >= todayStart.timeInMillis - DateUtils.DAY_IN_MILLIS ->
-            context.getString(R.string.yesterday)
-        timestamp >= sevenDaysAgoStart.timeInMillis ->
-            // Within the last 7 days — show weekday name
-            DateUtils.formatDateTime(context, timestamp, DateUtils.FORMAT_SHOW_WEEKDAY)
-        then.get(java.util.Calendar.YEAR) == now.get(java.util.Calendar.YEAR) ->
-            // Same year — full date without year
-            DateUtils.formatDateTime(context, timestamp, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_YEAR)
-        else ->
-            // Different year — full date with year
-            DateUtils.formatDateTime(context, timestamp, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR)
+    fun sameDay(first: java.util.Calendar, second: java.util.Calendar): Boolean =
+        first.get(java.util.Calendar.YEAR) == second.get(java.util.Calendar.YEAR) &&
+            first.get(java.util.Calendar.DAY_OF_YEAR) == second.get(java.util.Calendar.DAY_OF_YEAR)
+
+    if (sameDay(now, then)) return context.getString(R.string.today)
+    val yesterday = (now.clone() as java.util.Calendar).apply { add(java.util.Calendar.DAY_OF_YEAR, -1) }
+    if (sameDay(yesterday, then)) return context.getString(R.string.yesterday)
+
+    val yearFlag = if (then.get(java.util.Calendar.YEAR) == now.get(java.util.Calendar.YEAR)) {
+        DateUtils.FORMAT_NO_YEAR
+    } else {
+        DateUtils.FORMAT_SHOW_YEAR
     }
+    val weekdayFlag = if (showWeekday) DateUtils.FORMAT_SHOW_WEEKDAY else 0
+    return DateUtils.formatDateTime(context, timestamp, DateUtils.FORMAT_SHOW_DATE or yearFlag or weekdayFlag)
 }
 
 @Composable
 private fun DatePill(timestamp: Long, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val label = formatDatePill(context, timestamp)
+    val label = formatDatePill(context, timestamp, AppearanceState.showDateLabelWeekday)
     Box(modifier = modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         Surface(
             shape = CircleShape,
