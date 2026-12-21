@@ -55,6 +55,8 @@ object AppearanceState {
     const val ALIGN_START = "align_start"
     const val AVATARS_11 = "show_avatars"
     const val AVATARS_ACCOUNTS = "show_avatars_accounts"
+    const val GROUP_INCOMING_AVATARS = "show_group_incoming_avatars"
+    const val GROUP_OUTGOING_AVATARS = "show_group_outgoing_avatars"
 
     var textScale by mutableFloatStateOf(1f)
         private set
@@ -84,6 +86,10 @@ object AppearanceState {
     /** Our own avatar next to our messages. Off while [alignStart] is on. */
     var accountAvatars by mutableStateOf(false)
         private set
+    var groupIncomingAvatars by mutableStateOf(true)
+        private set
+    var groupOutgoingAvatars by mutableStateOf(false)
+        private set
 
     /** True when the rubber band / bubble size animations should run (level Full, or Automatic
      * on a device that is neither in battery saver nor has system animations switched off). */
@@ -110,6 +116,19 @@ object AppearanceState {
             }
             edit.apply()
         }
+        if (!prefs.contains(GROUP_OUTGOING_AVATARS)) {
+            // Outgoing used to be one switch. When aligned left its preferred value
+            // lived in a backup key while the old UI forced the real toggle off.
+            val outgoingDefault = app.resources.getBoolean(eu.siacs.conversations.R.bool.show_avatars_accounts)
+            val legacyOutgoing = prefs.getBoolean(AVATARS_ACCOUNTS, outgoingDefault)
+            val outgoing = if (prefs.getBoolean(ALIGN_START, false)) {
+                prefs.getBoolean("show_avatars_accounts_before_align", legacyOutgoing)
+            } else legacyOutgoing
+            prefs.edit()
+                .putBoolean(AVATARS_ACCOUNTS, outgoing)
+                .putBoolean(GROUP_OUTGOING_AVATARS, outgoing)
+                .apply()
+        }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         load(prefs)
     }
@@ -135,6 +154,8 @@ object AppearanceState {
         avatars11 = p.getBoolean(AVATARS_11, res?.getBoolean(eu.siacs.conversations.R.bool.show_avatars) ?: false)
         accountAvatars = p.getBoolean(AVATARS_ACCOUNTS,
             res?.getBoolean(eu.siacs.conversations.R.bool.show_avatars_accounts) ?: false)
+        groupIncomingAvatars = p.getBoolean(GROUP_INCOMING_AVATARS, true)
+        groupOutgoingAvatars = p.getBoolean(GROUP_OUTGOING_AVATARS, false)
         val systemOff = ctx != null && Settings.Global.getFloat(
             ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
         val saver = ctx != null &&

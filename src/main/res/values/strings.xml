@@ -1271,10 +1271,12 @@
     <string name="show_in_contacts">Show in Contacts</string>
     <string name="pref_account_avatar">Accounts</string>
     <string name="pref_incoming_message_avatars">Incoming messages</string>
-    <string name="pref_incoming_message_avatars_summary">Show contact avatars in one-to-one chats. Group chat sender avatars are always shown.</string>
+    <string name="pref_incoming_message_avatars_summary">Show the sender’s avatar next to received messages.</string>
     <string name="pref_outgoing_message_avatars">Outgoing messages</string>
     <string name="pref_outgoing_message_avatars_summary">Show your account avatar next to sent messages.</string>
     <string name="pref_account_avatar_summary">Display account avatars on outgoing messages for easy identification and management.</string>
+    <string name="pref_category_avatars_chats">Avatars (chats)</string>
+    <string name="pref_category_avatars_groups">Avatars (groups)</string>
     <string name="pref_category_avatars">Avatars</string>
     <string name="pref_show_11_chats">1:1 chats</string>
     <string name="pref_show_11_chats_summary">Display avatars in 1:1 chats. (Avatars in group chats will always been shown.)</string>

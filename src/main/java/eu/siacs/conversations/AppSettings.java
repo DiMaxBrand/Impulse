@@ -203,6 +203,14 @@ public class AppSettings {
         return getBooleanPreference(SHOW_AVATARS_ACCOUNTS, R.bool.show_avatars_accounts);
     }
 
+    public boolean isShowGroupIncomingAvatars() {
+        return getBooleanPreference(eu.siacs.conversations.ui.AppearanceState.GROUP_INCOMING_AVATARS, true);
+    }
+
+    public boolean isShowGroupOutgoingAvatars() {
+        return getBooleanPreference(eu.siacs.conversations.ui.AppearanceState.GROUP_OUTGOING_AVATARS, false);
+    }
+
     public boolean isAutoSendRecording() {
         return getBooleanPreference(AUTO_SEND_RECORDING, R.bool.auto_send_recording);
     }

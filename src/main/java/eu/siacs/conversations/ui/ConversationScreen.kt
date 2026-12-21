@@ -4218,8 +4218,9 @@ private fun MessageRow(
     val outgoing = message.status != Message.STATUS_RECEIVED
     val isGroupChat = message.getConversation().getMode() == Conversational.MODE_MULTI
     val atEnd = outgoing && !AppearanceState.alignStart
-    val showAvatarSlot = !outgoing && (isGroupChat || AppearanceState.avatars11)
-    val showOwnAvatar = outgoing && AppearanceState.accountAvatars && !AppearanceState.alignStart
+    val showAvatarSlot = !outgoing && (if (isGroupChat) AppearanceState.groupIncomingAvatars else AppearanceState.avatars11)
+    val showOwnAvatar = outgoing && !AppearanceState.alignStart &&
+        (if (isGroupChat) AppearanceState.groupOutgoingAvatars else AppearanceState.accountAvatars)
 
     // Consumed exactly once per fresh row instance -- a correction reassigns this very message's
     // own uuid (see Message.pendingMorphFromBody's own doc comment), so item.key already changed
@@ -4567,8 +4568,9 @@ private fun MediaGroupRow(
     val outgoing = first.status != Message.STATUS_RECEIVED
     val isGroupChat = first.getConversation().getMode() == Conversational.MODE_MULTI
     val atEnd = outgoing && !AppearanceState.alignStart
-    val showAvatarSlot = !outgoing && (isGroupChat || AppearanceState.avatars11)
-    val showOwnAvatar = outgoing && AppearanceState.accountAvatars && !AppearanceState.alignStart
+    val showAvatarSlot = !outgoing && (if (isGroupChat) AppearanceState.groupIncomingAvatars else AppearanceState.avatars11)
+    val showOwnAvatar = outgoing && !AppearanceState.alignStart &&
+        (if (isGroupChat) AppearanceState.groupOutgoingAvatars else AppearanceState.accountAvatars)
     val context = LocalContext.current
     val avatarBitmap = if ((showAvatarSlot || showOwnAvatar) && item.lastOfGroup) {
         val avatarState = remember(item.key) { mutableStateOf<ImageBitmap?>(null) }

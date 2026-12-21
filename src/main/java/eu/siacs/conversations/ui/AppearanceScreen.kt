@@ -149,9 +149,10 @@ internal class AppearanceSettings(private val prefs: SharedPreferences, private 
     val haptics = Bool(AppearanceState.HAPTICS, true)
 
     val alignStart = Bool("align_start", b(R.bool.align_start))
-    val avatars11 = Bool("show_avatars", b(R.bool.show_avatars))
-    val avatarsAccounts = Bool("show_avatars_accounts", b(R.bool.show_avatars_accounts))
-    val avatarsAccountsBeforeAlign = Bool("show_avatars_accounts_before_align", b(R.bool.show_avatars_accounts))
+    val avatars11 = Bool(AppearanceState.AVATARS_11, b(R.bool.show_avatars))
+    val avatarsAccounts = Bool(AppearanceState.AVATARS_ACCOUNTS, b(R.bool.show_avatars_accounts))
+    val groupIncomingAvatars = Bool(AppearanceState.GROUP_INCOMING_AVATARS, true)
+    val groupOutgoingAvatars = Bool(AppearanceState.GROUP_OUTGOING_AVATARS, false)
 
     val dynamicTags = Bool("show_dynamic_tags", b(R.bool.show_dynamic_tags))
     val allowScreenshots = Bool("allow_screenshots", b(R.bool.allow_screenshots))
@@ -1150,32 +1151,37 @@ private fun BubblesPage(s: AppearanceSettings) {
             stringResource(R.string.pref_align_start),
             stringResource(R.string.pref_align_start_summary),
             s.alignStart.value,
-        ) { on ->
-            s.alignStart.set(on)
-            if (on) {
-                // Our own avatar has no place when everything is on one side: switch it off, but
-                // remember what it was so turning alignment off again brings it back.
-                s.avatarsAccountsBeforeAlign.set(s.avatarsAccounts.value)
-                s.avatarsAccounts.set(false)
-            } else {
-                s.avatarsAccounts.set(s.avatarsAccountsBeforeAlign.value)
-            }
-        }
-        SectionTitle(stringResource(R.string.pref_category_avatars))
-        SwitchRow(
-            GroupPosition.TOP, R.drawable.ic_face_right_24dp,
-            stringResource(R.string.pref_incoming_message_avatars),
-            stringResource(R.string.pref_incoming_message_avatars_summary),
-            s.avatars11.value,
-        ) { s.avatars11.set(it) }
-        SwitchRow(
-            GroupPosition.BOTTOM, R.drawable.ic_face_left_24dp,
-            stringResource(R.string.pref_outgoing_message_avatars),
-            stringResource(R.string.pref_outgoing_message_avatars_summary),
-            s.avatarsAccounts.value && !s.alignStart.value,
-            enabled = !s.alignStart.value,
-        ) { s.avatarsAccounts.set(it) }
+        ) { s.alignStart.set(it) }
+        AvatarSettingsGroup(
+            R.string.pref_category_avatars_chats, s.avatars11, s.avatarsAccounts, s.alignStart.value,
+        )
+        AvatarSettingsGroup(
+            R.string.pref_category_avatars_groups, s.groupIncomingAvatars, s.groupOutgoingAvatars, s.alignStart.value,
+        )
     }
+}
+
+@Composable
+private fun AvatarSettingsGroup(
+    title: Int,
+    incoming: AppearanceSettings.Bool,
+    outgoing: AppearanceSettings.Bool,
+    alignStart: Boolean,
+) {
+    SectionTitle(stringResource(title))
+    SwitchRow(
+        GroupPosition.TOP, R.drawable.ic_face_right_24dp,
+        stringResource(R.string.pref_incoming_message_avatars),
+        stringResource(R.string.pref_incoming_message_avatars_summary),
+        incoming.value,
+    ) { incoming.set(it) }
+    SwitchRow(
+        GroupPosition.BOTTOM, R.drawable.ic_face_left_24dp,
+        stringResource(R.string.pref_outgoing_message_avatars),
+        stringResource(R.string.pref_outgoing_message_avatars_summary),
+        outgoing.value && !alignStart,
+        enabled = !alignStart,
+    ) { outgoing.set(it) }
 }
 
 
