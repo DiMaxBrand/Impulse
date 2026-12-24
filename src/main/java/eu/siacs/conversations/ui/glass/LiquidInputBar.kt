@@ -13,6 +13,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -66,6 +68,7 @@ import eu.siacs.conversations.ui.ComposerTextField
 import eu.siacs.conversations.ui.ConversationScreenListener
 import eu.siacs.conversations.ui.ConversationScreenState
 import eu.siacs.conversations.ui.RecordingUiState
+import eu.siacs.conversations.ui.canCoverAttachmentKeyboard
 import eu.siacs.conversations.utils.UIHelper
 import kotlin.math.abs
 import kotlin.math.max
@@ -116,8 +119,9 @@ fun LiquidInputBar(
     }
     val attachMenu = rememberLiquidMenuState()
     val replyOpen = state.replyStatusPickerVisible.value
-    LaunchedEffect(conversation, attachMenu.open, replyOpen) {
-        listener.onAttachmentMenuActivity(attachMenu.open || replyOpen, replyOpen)
+    val commonAttachOpen = state.attachCardOpen.value
+    LaunchedEffect(conversation, attachMenu.open, commonAttachOpen, replyOpen) {
+        listener.onAttachmentMenuActivity(attachMenu.open || commonAttachOpen || replyOpen, replyOpen)
     }
     LaunchedEffect(state.replyStatusChoiceEpoch.intValue) {
         if (state.replyStatusChoiceEpoch.intValue > 0) attachMenu.open = false
@@ -330,6 +334,9 @@ private fun ComposerRow(
         else conversation?.let { UIHelper.getMessageHint(context, it) }
             ?: stringResource(R.string.send_message)
 
+    val view = androidx.compose.ui.platform.LocalView.current
+    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0 &&
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Bottom,
@@ -339,7 +346,16 @@ private fun ComposerRow(
             attachMenu = attachMenu,
             rec = rec,
             recording = isRecording,
-            onClick = { if (isRecording) listener.onCancelRecording() else attachMenu.open = true },
+            coverOpen = state.attachCardOpen.value,
+            allowPull = !keyboardVisible,
+            onAnchor = { state.attachAnchor.value = it },
+            onClick = {
+                if (isRecording) listener.onCancelRecording()
+                else if (view.canCoverAttachmentKeyboard()) {
+                    state.attachOverKeyboard.value = true
+                    state.attachCardOpen.value = true
+                } else attachMenu.open = true
+            },
         )
         FieldBubble(
             state = state,
@@ -409,6 +425,9 @@ private fun AttachOrDiscardBubble(
     attachMenu: LiquidMenuState,
     rec: Animatable<Float, AnimationVector1D>,
     recording: Boolean,
+    coverOpen: Boolean,
+    allowPull: Boolean,
+    onAnchor: (androidx.compose.ui.geometry.Rect) -> Unit,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -418,6 +437,7 @@ private fun AttachOrDiscardBubble(
         glass = backdrop,
         recording = !anchorHidden,
         modifier = Modifier.size(BubbleSize)
+            .onGloballyPositioned { onAnchor(it.boundsInWindow()) }
             .liquidMenuAnchor(attachMenu) {
                 Icon(
                     painter = painterResource(R.drawable.ic_attach_file_24dp),
@@ -426,8 +446,8 @@ private fun AttachOrDiscardBubble(
                 )
             }
             // Pulling the paperclip is for the menu only; while recording it is the discard button.
-            .then(if (!recording && rec.value < 0.01f) Modifier.liquidMenuPull(attachMenu) else Modifier)
-            .graphicsLayer { alpha = attachMenu.anchorAlpha },
+            .then(if (allowPull && !recording && rec.value < 0.01f) Modifier.liquidMenuPull(attachMenu) else Modifier)
+            .graphicsLayer { alpha = if (coverOpen) 0f else attachMenu.anchorAlpha },
         // The body goes red as it becomes the discard button.
         tint = colors.error.copy(alpha = 0.5f * rec.value),
     ) {

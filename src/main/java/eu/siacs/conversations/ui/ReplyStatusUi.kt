@@ -144,7 +144,7 @@ internal fun ReplyStatusChoices(state: ConversationScreenState, listener: Conver
 /** Material expands the selected attachment entry; glass is a separate non-merging upper plane. */
 @Composable
 internal fun ReplyStatusOverlay(state: ConversationScreenState, listener: ConversationScreenListener, glass: GlassStack?) {
-    if (glass == null && state.attachCardOpen.value) return
+    if (state.attachCardOpen.value) return
     val open = state.replyStatusPickerVisible.value
     val p = remember { Animatable(0f) }
     LaunchedEffect(open, AppearanceState.fullEffects) {

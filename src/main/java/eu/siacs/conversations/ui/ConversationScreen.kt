@@ -255,6 +255,7 @@ class ConversationScreenState {
     // The attach card (see AttachCard.kt): open or not, how far its expansion has got, where the
     // paperclip button is (window coordinates) and how tall the message bar is.
     internal val attachCardOpen = mutableStateOf(false)
+    internal val attachOverKeyboard = mutableStateOf(false)
     internal val attachProgress = androidx.compose.animation.core.Animatable(0f)
     internal val attachAnchor = mutableStateOf(androidx.compose.ui.geometry.Rect.Zero)
     internal val inputBarHeightPx = mutableIntStateOf(0)
@@ -1317,7 +1318,16 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                 listener.onAttachmentMenuActivity(menuOpen || replyOpen, replyOpen)
             }
         }
-        AttachCardOverlay(state, listener)
+        val coverKeyboard = state.attachOverKeyboard.value &&
+            (state.attachCardOpen.value || state.attachProgress.value > 0.002f)
+        if (coverKeyboard && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            KeyboardAttachmentWindow(onBack = {
+                if (state.replyStatusPickerVisible.value) state.replyStatusPickerVisible.value = false
+                else state.attachCardOpen.value = false
+            }) { offset -> AttachCardOverlay(state, listener, offset) }
+        } else {
+            AttachCardOverlay(state, listener)
+        }
         ReplyStatusOverlay(state, listener, if (glass) replyStatusGlass else null)
         SendLaunchOverlay(state.sendLaunches, if (glass) glassStack else null)
         // Support only: the "Track for this person" card, from the attach menu's option.
@@ -9013,8 +9023,12 @@ private fun InputBar(state: ConversationScreenState, listener: ConversationScree
             // The paperclip: tapping it opens the attach card (AttachCard.kt), which grows out of this
             // very button. The button reports where it is, so the card knows where to grow from, and
             // hides itself while the card is out (the card carries the paperclip icon with it).
+            val composerView = androidx.compose.ui.platform.LocalView.current
             IconButton(
-                onClick = { state.attachCardOpen.value = true },
+                onClick = {
+                    state.attachOverKeyboard.value = composerView.canCoverAttachmentKeyboard()
+                    state.attachCardOpen.value = true
+                },
                 modifier =
                     Modifier.onGloballyPositioned { state.attachAnchor.value = it.boundsInWindow() }
                         .graphicsLayer {
@@ -9259,7 +9273,22 @@ internal fun ComposerTextField(
         }
         AndroidView(
             factory = { ctx ->
-                EditText(ctx).apply {
+                object : EditText(ctx) {
+                    override fun onKeyPreIme(keyCode: Int, event: android.view.KeyEvent): Boolean {
+                        // On Android 11 and 12, catch Back before it dismisses the visible IME.
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU &&
+                            keyCode == android.view.KeyEvent.KEYCODE_BACK &&
+                            state.attachOverKeyboard.value && state.attachCardOpen.value
+                        ) {
+                            if (event.action == android.view.KeyEvent.ACTION_UP && !event.isCanceled) {
+                                if (state.replyStatusPickerVisible.value) state.replyStatusPickerVisible.value = false
+                                else state.attachCardOpen.value = false
+                            }
+                            return true
+                        }
+                        return super.onKeyPreIme(keyCode, event)
+                    }
+                }.apply {
                     state.composerEditor = this
                     customSelectionActionModeCallback = formattingAction(this) { showFormattingDialog(it) }
                     background = null
