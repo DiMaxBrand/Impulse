@@ -96,6 +96,7 @@ internal fun AttachCardOverlay(
     state: ConversationScreenState,
     listener: ConversationScreenListener,
     hostToPanel: Offset? = null,
+    coversKeyboard: Boolean = false,
 ) {
     val open = state.attachCardOpen.value
     val progress = state.attachProgress
@@ -221,7 +222,7 @@ internal fun AttachCardOverlay(
         val desiredHeight =
             Pad * 2 + HeaderHeight + 12.dp + TileHeight * rows + Gap * (rows - 1) + supportBlock +
                 if (conversation?.getMode() == Conversational.MODE_SINGLE) 8.dp + statusHeight else 0.dp
-        val reserved = if (hostToPanel != null) 0.dp else with(density) { state.inputBarHeightPx.intValue.toDp() }
+        val reserved = if (hostToPanel != null && coversKeyboard) 0.dp else with(density) { state.inputBarHeightPx.intValue.toDp() }
         val availableHeight = (maxHeight - reserved - 16.dp).coerceAtLeast(1.dp)
         val cardHeight = minOf(desiredHeight, availableHeight)
 

@@ -34,6 +34,7 @@ private fun android.view.View.windowToScreen(): Offset {
 @Composable
 internal fun KeyboardAttachmentWindow(
     onBack: () -> Unit,
+    blurBehind: Boolean = false,
     content: @Composable (Offset?) -> Unit,
 ) {
     val host = LocalView.current
@@ -45,7 +46,7 @@ internal fun KeyboardAttachmentWindow(
         content(null)
         return
     }
-    DisposableEffect(host, parent) {
+    DisposableEffect(host, parent, blurBehind) {
         val manager = host.context.getSystemService(WindowManager::class.java)
         val token = host.windowToken
         if (manager == null || token == null) {
@@ -78,6 +79,9 @@ internal fun KeyboardAttachmentWindow(
             y = bars.top
             setFitInsetsTypes(0)
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            if (blurBehind && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                configureAttachmentBackdrop(manager, host, this)
+            }
         }
         val added = try {
             manager.addView(panel, params)
@@ -90,12 +94,17 @@ internal fun KeyboardAttachmentWindow(
             false
         }
         if (!added) useInlineFallback = true
+        val unregisterBlur =
+            if (added && blurBehind && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                observeAttachmentBlur(manager, host, panel, params)
+            } else null
         val unregisterBack =
             if (added && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerAttachmentBack(host) { latestBack() }
             } else null
         onDispose {
             unregisterBack?.invoke()
+            unregisterBlur?.invoke()
             panel.disposeComposition()
             if (added && panel.parent != null) manager.removeViewImmediate(panel)
         }
@@ -109,4 +118,35 @@ private fun registerAttachmentBack(host: android.view.View, dismiss: () -> Unit)
     val callback = OnBackInvokedCallback { dismiss() }
     dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
     return { dispatcher.unregisterOnBackInvokedCallback(callback) }
+}
+
+
+@RequiresApi(Build.VERSION_CODES.S)
+private fun configureAttachmentBackdrop(
+    manager: WindowManager,
+    host: android.view.View,
+    params: WindowManager.LayoutParams,
+    enabled: Boolean = manager.isCrossWindowBlurEnabled,
+) {
+    params.flags = params.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND or
+        WindowManager.LayoutParams.FLAG_DIM_BEHIND
+    params.setBlurBehindRadius(if (enabled) (36f * host.resources.displayMetrics.density).toInt() else 0)
+    params.dimAmount = if (enabled) 0.20f else 0.38f
+}
+
+@RequiresApi(Build.VERSION_CODES.S)
+private fun observeAttachmentBlur(
+    manager: WindowManager,
+    host: android.view.View,
+    panel: ComposeView,
+    params: WindowManager.LayoutParams,
+): () -> Unit {
+    val listener = java.util.function.Consumer<Boolean> { enabled ->
+        if (panel.parent != null) {
+            configureAttachmentBackdrop(manager, host, params, enabled)
+            manager.updateViewLayout(panel, params)
+        }
+    }
+    manager.addCrossWindowBlurEnabledListener(host.context.mainExecutor, listener)
+    return { manager.removeCrossWindowBlurEnabledListener(listener) }
 }

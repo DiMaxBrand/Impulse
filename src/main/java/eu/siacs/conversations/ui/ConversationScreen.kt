@@ -1318,13 +1318,17 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                 listener.onAttachmentMenuActivity(menuOpen || replyOpen, replyOpen)
             }
         }
-        val coverKeyboard = state.attachOverKeyboard.value &&
-            (state.attachCardOpen.value || state.attachProgress.value > 0.002f)
-        if (coverKeyboard && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            KeyboardAttachmentWindow(onBack = {
-                if (state.replyStatusPickerVisible.value) state.replyStatusPickerVisible.value = false
-                else state.attachCardOpen.value = false
-            }) { offset -> AttachCardOverlay(state, listener, offset) }
+        val attachmentVisible = state.attachCardOpen.value || state.attachProgress.value > 0.002f
+        val coverKeyboard = state.attachOverKeyboard.value
+        val expressiveBlur = !glass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        if (attachmentVisible && (coverKeyboard || expressiveBlur) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            KeyboardAttachmentWindow(
+                onBack = {
+                    if (state.replyStatusPickerVisible.value) state.replyStatusPickerVisible.value = false
+                    else state.attachCardOpen.value = false
+                },
+                blurBehind = expressiveBlur,
+            ) { offset -> AttachCardOverlay(state, listener, offset, coverKeyboard) }
         } else {
             AttachCardOverlay(state, listener)
         }
