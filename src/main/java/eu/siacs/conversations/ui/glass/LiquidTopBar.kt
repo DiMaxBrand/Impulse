@@ -80,6 +80,7 @@ fun LiquidTopBar(
     onCopySelected: () -> Unit,
     onDeleteSelected: () -> Unit,
     identityAlpha: Float,
+    statusAlpha: Float,
     onAvatarBounds: (androidx.compose.ui.geometry.Rect) -> Unit,
     onNameBounds: (androidx.compose.ui.geometry.Rect) -> Unit,
     onStatusBounds: (androidx.compose.ui.geometry.Rect?) -> Unit,
@@ -88,14 +89,14 @@ fun LiquidTopBar(
     merging: Boolean = false,
 ) {
     if (!merging) {
-        LiquidTopBarBody(conversation, revision, listener, backdrop, menu, selectedCount, copyEnabled, onExitSelection, onForwardSelected, onCopySelected, onDeleteSelected, identityAlpha, onAvatarBounds, onNameBounds, onStatusBounds, modifier)
+        LiquidTopBarBody(conversation, revision, listener, backdrop, menu, selectedCount, copyEnabled, onExitSelection, onForwardSelected, onCopySelected, onDeleteSelected, identityAlpha, statusAlpha, onAvatarBounds, onNameBounds, onStatusBounds, modifier)
         return
     }
     val density = androidx.compose.ui.platform.LocalDensity.current.density
     val host = remember { FluidGlassHost(density, LiquidGlassStyle.Bar, reachDp = 5f, softnessDp = 10f, responseSeconds = 0.3f) }
     val stack = remember(backdrop, host) { backdrop.withFluid(host) }
     FluidGlassHost(backdrop.base, host, modifier.fillMaxWidth()) {
-        LiquidTopBarBody(conversation, revision, listener, stack, menu, selectedCount, copyEnabled, onExitSelection, onForwardSelected, onCopySelected, onDeleteSelected, identityAlpha, onAvatarBounds, onNameBounds, onStatusBounds, Modifier)
+        LiquidTopBarBody(conversation, revision, listener, stack, menu, selectedCount, copyEnabled, onExitSelection, onForwardSelected, onCopySelected, onDeleteSelected, identityAlpha, statusAlpha, onAvatarBounds, onNameBounds, onStatusBounds, Modifier)
     }
 }
 
@@ -113,6 +114,7 @@ private fun LiquidTopBarBody(
     onCopySelected: () -> Unit,
     onDeleteSelected: () -> Unit,
     identityAlpha: Float,
+    statusAlpha: Float,
     onAvatarBounds: (androidx.compose.ui.geometry.Rect) -> Unit,
     onNameBounds: (androidx.compose.ui.geometry.Rect) -> Unit,
     onStatusBounds: (androidx.compose.ui.geometry.Rect?) -> Unit,
@@ -222,7 +224,7 @@ private fun LiquidTopBarBody(
                                     overflow = TextOverflow.Ellipsis,
                                     onTextLayout = { wrapped = it.lineCount > 1 },
                                     modifier = Modifier.onGloballyPositioned { onStatusBounds(it.boundsInWindow()) }
-                                        .graphicsLayer { alpha = identityAlpha },
+                                        .graphicsLayer { alpha = statusAlpha },
                                 )
                             }
                         } else {

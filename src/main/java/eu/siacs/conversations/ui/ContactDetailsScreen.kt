@@ -161,6 +161,14 @@ internal fun ProfileDetailsLayout(
         activity?.intent?.getParcelableExtra<RectF>("profile_back_name")?.takeUnless { it.isEmpty }
             ?.let { Rect(it.left, it.top, it.right, it.bottom) }
     }
+    val returnTicket = remember(activity) { ProfileReturnMotion.ticket.takeIf { target != null && nameTarget != null } }
+    val avatarFrame = remember { arrayOfNulls<Rect>(1) }
+    val avatarCorner = remember { floatArrayOf(0f) }
+    androidx.compose.runtime.DisposableEffect(returnTicket) {
+        onDispose {
+            if (returnTicket != null && returnTicket.landing == null) ProfileReturnMotion.clear(returnTicket)
+        }
+    }
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
     var bodyName by remember { mutableStateOf<Rect?>(null) }
     var toolbarName by remember { mutableStateOf<Rect?>(null) }
@@ -200,6 +208,13 @@ internal fun ProfileDetailsLayout(
             backDirection = direction
             backActive = true
         }
+        fun transferToChat(): Boolean {
+            val ticket = returnTicket ?: return false
+            val frame = ticket.preview ?: return false
+            if (ProfileReturnMotion.ticket !== ticket) return false
+            ticket.landing = frame.copy(toolbar = events == null)
+            return true
+        }
         try {
             if (events == null) {
                 begin(1f)
@@ -215,6 +230,14 @@ internal fun ProfileDetailsLayout(
                 }
             }
             if (!backActive) begin(1f)
+            // A toolbar tap has no gesture frame. Give Compose a frame to capture the initial pose.
+            if (!sawGesture) repeat(2) { androidx.compose.runtime.withFrameNanos {} }
+            if (transferToChat()) {
+                activity?.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
+                committed = true
+                activity?.finish() ?: onBack()
+                return
+            }
             if (backActive) {
                 if (sawGesture) {
                     finishBackPageMotion(backStyle, backProgress) { gesture, finish ->
@@ -250,6 +273,7 @@ internal fun ProfileDetailsLayout(
             }
         } finally {
             if (backActive && !committed) {
+                returnTicket?.preview = null
                 backActive = false
                 backProgress = 0f
                 backVertical = 0f
@@ -426,6 +450,7 @@ internal fun ProfileDetailsLayout(
                 destination = target?.translate(-rootOrigin),
                 travel = travel,
                 onClick = {},
+                onBackFrame = { rect, corner -> avatarFrame[0] = rect; avatarCorner[0] = corner },
             )
         }
         if (movingName && name != null) {
@@ -434,6 +459,20 @@ internal fun ProfileDetailsLayout(
             val textProgress = backProgress + (1f - backProgress) * backCommit
             val startSize = if (flightStartsInToolbar) 22f else 28f
             val size = (startSize + (16f - startSize) * textProgress).sp
+            if (returnTicket != null) androidx.compose.runtime.SideEffect {
+                val currentAvatar = avatarFrame[0]
+                if (currentAvatar != null && !currentAvatar.isEmpty) {
+                    val currentLeft = from.left + (to.left - from.left) * textProgress
+                    val currentTop = from.top + (to.top - from.top) * textProgress
+                    returnTicket.preview = ProfileReturnMotion.Frame(
+                        requireNotNull(target), requireNotNull(nameTarget), currentAvatar.translate(rootOrigin),
+                        Rect(currentLeft, currentTop,
+                            currentLeft + (from.width + (to.width - from.width) * textProgress).coerceAtLeast(1f),
+                            currentTop + to.height).translate(rootOrigin),
+                        avatarImage, tint, name, size.value, avatarCorner[0], toolbar = false,
+                    )
+                }
+            }
             Text(
                 name,
                 modifier = Modifier.offset {

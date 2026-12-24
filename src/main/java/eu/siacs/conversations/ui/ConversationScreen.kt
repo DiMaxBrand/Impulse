@@ -913,10 +913,25 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
         ChatNavigationMotion.Direction.RETURNING -> 1f - ChatNavigationMotion.returnProgress
         null -> 1f
     }
-    val identityAlpha = ChatNavigationMotion.destinationIdentityAlpha()
+    val profileReturn = ProfileReturnMotion.ticket?.takeIf { it.chat == conversation?.getUuid() }
+    val profileLanding = profileReturn?.landing
+    val statusAlpha = ChatNavigationMotion.destinationIdentityAlpha()
+    val identityAlpha = if (profileReturn?.preview != null) 0f else statusAlpha
     var screenRootSize by remember(navigationTicket) { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var screenRootOrigin by remember(navigationTicket) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    Box(Modifier.fillMaxSize().onSizeChanged { screenRootSize = it }.onGloballyPositioned {
+    Box(Modifier.fillMaxSize().pointerInput(profileLanding) {
+        if (profileLanding != null && profileReturn != null) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    if (event.changes.any { it.pressed && !it.previousPressed }) {
+                        ProfileReturnMotion.clear(profileReturn)
+                        break
+                    }
+                }
+            }
+        }
+    }.onSizeChanged { screenRootSize = it }.onGloballyPositioned {
         screenRootOrigin = it.boundsInWindow().topLeft
     }) {
     Scaffold(
@@ -971,6 +986,7 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                     onCopySelected = copySelected,
                     onDeleteSelected = deleteSelected,
                     identityAlpha = identityAlpha,
+                    statusAlpha = statusAlpha,
                     onAvatarBounds = ChatNavigationMotion::updateTargetAvatar,
                     onNameBounds = ChatNavigationMotion::updateTargetName,
                     onStatusBounds = ChatNavigationMotion::updateTargetStatus,
@@ -1223,6 +1239,7 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                     onCopySelected = copySelected,
                     onDeleteSelected = deleteSelected,
                     identityAlpha = identityAlpha,
+                    statusAlpha = statusAlpha,
                     onAvatarBounds = ChatNavigationMotion::updateTargetAvatar,
                     onNameBounds = ChatNavigationMotion::updateTargetName,
                     onStatusBounds = ChatNavigationMotion::updateTargetStatus,
@@ -1425,6 +1442,9 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
             drawCard = false,
             progressOverride = revealProgress,
         )
+    }
+    if (profileReturn != null && profileLanding != null && screenRootSize.width > 0) {
+        ProfileReturnLanding(profileReturn, profileLanding, screenRootOrigin)
     }
     }
     // A picker-screen result to merge into the ongoing chat selection — set by the hosting
@@ -1951,6 +1971,7 @@ private fun ConversationTopBar(
     onCopySelected: () -> Unit,
     onDeleteSelected: () -> Unit,
     identityAlpha: Float,
+    statusAlpha: Float,
     onAvatarBounds: (androidx.compose.ui.geometry.Rect) -> Unit,
     onNameBounds: (androidx.compose.ui.geometry.Rect) -> Unit,
     onStatusBounds: (androidx.compose.ui.geometry.Rect?) -> Unit,
@@ -2056,7 +2077,7 @@ private fun ConversationTopBar(
                             maxLines = 1,
                             modifier = Modifier.squeezeToFit()
                                 .onGloballyPositioned { onStatusBounds(it.boundsInWindow()) }
-                                .graphicsLayer { alpha = identityAlpha },
+                                .graphicsLayer { alpha = statusAlpha },
                         )
                     } else {
                         SideEffect { onStatusBounds(null) }

@@ -116,6 +116,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         override fun handleOnBackStarted(backEvent: BackEventCompat) {
             predictiveReturnActive = false
             val c = conversation ?: return
+            ProfileReturnMotion.interruptLanding(c.getUuid())
             if (!ConversationsActivity.isTabletView(requireActivity())) {
                 predictiveReturnActive = ChatNavigationMotion.beginReturn(
                     c,
@@ -833,6 +834,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
 
     private fun performConversationBack(fromPredictiveGesture: Boolean = false) {
         val c = conversation
+        ProfileReturnMotion.interruptLanding(c?.getUuid())
         val activity = requireActivity()
         val returnStarted = c != null && !ConversationsActivity.isTabletView(activity) &&
             if (fromPredictiveGesture) {
@@ -1761,6 +1763,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         val nameBounds = ChatNavigationMotion.targetNameBounds?.takeUnless { it.isEmpty }?.let {
             android.graphics.RectF(it.left, it.top, it.right, it.bottom)
         }
+        if (avatarBounds != null && nameBounds != null) ProfileReturnMotion.prepare(c.getUuid())
         if (c.getMode() == Conversational.MODE_SINGLE) {
             requireXmppActivity().switchToContactDetails(c.getContact(), null, avatarBounds, nameBounds)
         } else {
