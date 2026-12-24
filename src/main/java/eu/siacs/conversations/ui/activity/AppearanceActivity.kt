@@ -54,16 +54,9 @@ class AppearanceActivity : ActionBarActivity() {
         eu.siacs.conversations.ui.LiquidGlass.style(this)
         val settings = AppearanceSettings(
             PreferenceManager.getDefaultSharedPreferences(this), resources)
-        val exitBack = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            eu.siacs.conversations.ui.ActivitySquircleBack(this) { findViewById(android.R.id.content) }
-        } else null
         setContent {
             ImpulseExpressiveTheme {
                 var page by remember { mutableStateOf(AppearancePage.MAIN) }
-                val selectedBackStyle = PredictiveBackStyle.fromKey(settings.predictiveBack.value)
-                androidx.compose.runtime.SideEffect {
-                    exitBack?.updateEnabled(page == AppearancePage.MAIN)
-                }
                 // The screen follows the style that is chosen: glass when it is (and the phone can).
                 // [celebrate] counts the times glass was just picked: each is a sweep of light.
                 var celebrate by remember { mutableStateOf(0) }
@@ -84,7 +77,6 @@ class AppearanceActivity : ActionBarActivity() {
                         AppearancePage.PLAYGROUND -> AppearancePage.LAB
                         AppearancePage.MAIN -> null
                     },
-                    style = selectedBackStyle,
                     onBack = { page = it },
                 ) { shownPage, toolbarBack ->
                 Scaffold(

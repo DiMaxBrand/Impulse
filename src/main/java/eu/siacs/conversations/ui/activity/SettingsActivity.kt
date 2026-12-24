@@ -22,14 +22,7 @@ class SettingsActivity : XmppActivity() {
         const val EXTRA_FRAGMENT = "eu.siacs.conversations.settings_fragment"
     }
 
-    private var exitBack: eu.siacs.conversations.ui.ActivitySquircleBack? = null
-
     override fun refreshUiReal() {}
-
-    override fun onResume() {
-        super.onResume()
-        exitBack?.updateEnabled(supportFragmentManager.backStackEntryCount == 0)
-    }
 
     override fun onBackendConnected() {
         val fragmentManager = supportFragmentManager
@@ -62,12 +55,6 @@ class SettingsActivity : XmppActivity() {
         }
 
         val fragmentManager = supportFragmentManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            exitBack = eu.siacs.conversations.ui.ActivitySquircleBack(this) { binding.root }
-            fragmentManager.addOnBackStackChangedListener {
-                exitBack?.updateEnabled(fragmentManager.backStackEntryCount == 0)
-            }
-        }
         val currentFragment = fragmentManager.findFragmentById(R.id.fragment_container)
         if (currentFragment == null) {
             fragmentManager
@@ -77,7 +64,7 @@ class SettingsActivity : XmppActivity() {
         }
         binding.materialToolbar.setNavigationOnClickListener {
             if (fragmentManager.backStackEntryCount == 0) {
-                if (exitBack?.isEnabled == true) onBackPressedDispatcher.onBackPressed()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) onBackPressedDispatcher.onBackPressed()
                 else finish()
             } else {
                 fragmentManager.popBackStack()

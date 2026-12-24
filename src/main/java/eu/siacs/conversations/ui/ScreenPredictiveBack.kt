@@ -49,16 +49,19 @@ private val DefaultBackShape = RoundedCornerShape(28.dp)
 private object SquircleBackShape : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         if (size.width <= 0f || size.height <= 0f) return Outline.Rectangle(androidx.compose.ui.geometry.Rect.Zero)
-        val radius = with(density) { 40.dp.toPx() }.coerceAtMost(size.minDimension / 2f)
-        val polygon = RoundedPolygon.rectangle(
-            width = size.width,
-            height = size.height,
-            centerX = size.width / 2f,
-            centerY = size.height / 2f,
-            rounding = CornerRounding(radius, smoothing = 1f),
-        )
-        return Outline.Generic(polygon.toPath().asComposePath())
+        return Outline.Generic(squircleBackPath(size.width, size.height, density.density).asComposePath())
     }
+}
+
+internal fun squircleBackPath(width: Float, height: Float, density: Float): android.graphics.Path {
+    val radius = (40f * density).coerceAtMost(minOf(width, height) / 2f)
+    return RoundedPolygon.rectangle(
+        width = width,
+        height = height,
+        centerX = width / 2f,
+        centerY = height / 2f,
+        rounding = CornerRounding(radius, smoothing = 1f),
+    ).toPath()
 }
 
 internal fun smoothBackProgress(current: Float, target: Float): Float {
@@ -168,10 +171,10 @@ internal fun AospBackScrim(commit: () -> Float) {
 internal fun <Page : Enum<Page>> ScreenPredictiveBack(
     current: Page,
     previous: Page?,
-    style: PredictiveBackStyle,
     onBack: (Page) -> Unit,
     content: @Composable (Page, (() -> Unit)?) -> Unit,
 ) {
+    val style = AppearanceState.predictiveBackStyle
     val scope = rememberCoroutineScope()
     val saved = rememberSaveableStateHolder()
     var active by remember(current) { mutableStateOf(false) }
@@ -260,9 +263,9 @@ internal fun <Page : Enum<Page>> ScreenPredictiveBack(
 internal fun rememberPredictiveBackMotion(
     enabled: Boolean,
     route: Any,
-    style: PredictiveBackStyle,
     onBack: () -> Unit,
 ): Pair<Modifier, () -> Unit> {
+    val style = AppearanceState.predictiveBackStyle
     val scope = rememberCoroutineScope()
     var active by remember(route) { mutableStateOf(false) }
     var progress by remember(route) { mutableFloatStateOf(0f) }

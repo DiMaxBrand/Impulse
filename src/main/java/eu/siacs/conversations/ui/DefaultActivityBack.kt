@@ -75,6 +75,9 @@ private class ActivityBackMotion(
     private val originalX = page.translationX
     private val originalY = page.translationY
     private val originalAlpha = page.alpha
+    private val originalPivotX = page.pivotX
+    private val originalPivotY = page.pivotY
+    private val style = AppearanceState.predictiveBackStyle
     private val direction = if (event?.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
     private val originY = event?.touchY ?: 0f
     private var touchY = originY
@@ -91,10 +94,19 @@ private class ActivityBackMotion(
         }
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         activity.setTranslucent(true)
-        val radius = 28f * page.resources.displayMetrics.density
+        val density = page.resources.displayMetrics.density
+        if (style == PredictiveBackStyle.SQUIRCLE) {
+            page.pivotX = if (direction > 0f) 0f else page.width.toFloat()
+            page.pivotY = page.height / 2f
+        }
         page.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
-                outline.setRoundRect(0, 0, view.width, view.height, radius)
+                if (view.width <= 0 || view.height <= 0) return
+                if (style == PredictiveBackStyle.SQUIRCLE) {
+                    outline.setPath(squircleBackPath(view.width.toFloat(), view.height.toFloat(), density))
+                } else {
+                    outline.setRoundRect(0, 0, view.width, view.height, 28f * density)
+                }
             }
         }
         page.clipToOutline = true
@@ -104,6 +116,10 @@ private class ActivityBackMotion(
         if (restored || finishing) return
         progress = rawProgress.coerceIn(0f, 1f)
         touchY = pointerY
+        if (style == PredictiveBackStyle.SQUIRCLE) {
+            applySquircle(progress)
+            return
+        }
         val eased = progress * (2f - progress)
         val scale = 1f - 0.10f * eased
         val verticalLimit = page.height * 0.05f * eased
@@ -111,6 +127,13 @@ private class ActivityBackMotion(
         page.scaleY = originalScaleY * scale
         page.translationX = originalX + direction * page.width * 0.04f * eased
         page.translationY = originalY + ((touchY - originY) * 0.12f).coerceIn(-verticalLimit, verticalLimit)
+    }
+
+    private fun applySquircle(amount: Float) {
+        val scale = 1f - 0.20f * amount
+        page.scaleX = originalScaleX * scale
+        page.scaleY = originalScaleY * scale
+        page.translationX = originalX + direction * page.width * amount
     }
 
     fun cancel() {
@@ -121,6 +144,11 @@ private class ActivityBackMotion(
     fun finish() {
         if (restored || finishing) return
         finishing = true
+        if (style == PredictiveBackStyle.SQUIRCLE) {
+            animate(progress, 1f, (300L * (1f - progress)).toLong().coerceAtLeast(90L),
+                ::applySquircle, ::close)
+            return
+        }
         val startX = page.translationX
         val startY = page.translationY
         val startScaleX = page.scaleX
@@ -131,10 +159,12 @@ private class ActivityBackMotion(
             page.translationX = startX + (originalX + direction * page.width * 0.20f - startX) * amount
             page.translationY = startY + (originalY - startY) * amount
             page.alpha = originalAlpha * (1f - amount)
-        }) {
-            activity.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
-            activity.finish()
-        }
+        }, ::close)
+    }
+
+    private fun close() {
+        activity.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        activity.finish()
     }
 
     fun restore() {
@@ -142,6 +172,10 @@ private class ActivityBackMotion(
         restored = true
         animator?.removeAllListeners()
         animator?.cancel()
+        if (style == PredictiveBackStyle.SQUIRCLE) {
+            page.pivotX = originalPivotX
+            page.pivotY = originalPivotY
+        }
         page.background = originalPageBackground
         page.outlineProvider = originalOutline
         page.clipToOutline = originalClip

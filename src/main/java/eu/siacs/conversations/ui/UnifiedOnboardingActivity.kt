@@ -234,10 +234,6 @@ class UnifiedOnboardingActivity : QrCodeProcessingActivity(), XmppConnectionServ
                 val (backMotion, previousStep) = rememberPredictiveBackMotion(
                     enabled = (phase == 2 && (tourPage > 0 || tourOnly || avatarStepAvailable)) || phase == 3 || phase == 5,
                     route = listOf(phase, tourPage, creating, simulatedAccountRoute),
-                    style = PredictiveBackStyle.fromKey(
-                        androidx.preference.PreferenceManager.getDefaultSharedPreferences(this@UnifiedOnboardingActivity)
-                            .getString(PredictiveBackStyle.PREF_KEY, null)
-                    ),
                 ) {
                     when (phase) {
                         2 -> if (tourPage > 0) tourPage-- else if (tourOnly) finish() else if (avatarStepAvailable) phase = 1

@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
-import android.os.Build
 import android.os.Bundle
 import android.security.KeyChain
 import android.util.Log
@@ -45,14 +44,10 @@ class AccountsHubActivity : XmppActivity(), OnAccountUpdate {
     private val revision = mutableIntStateOf(0)
     private var dialog by mutableStateOf<HubDialog?>(null)
     private var focusJid by mutableStateOf<String?>(null)
-    private var squircleBack: ActivitySquircleBack? = null
     private var certificateTarget: Account? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            squircleBack = ActivitySquircleBack(this) { findViewById(android.R.id.content) }
-        }
         focusJid = intent?.getStringExtra(EXTRA_FOCUS_ACCOUNT)
         setContent {
             ImpulseExpressiveTheme {
@@ -66,14 +61,6 @@ class AccountsHubActivity : XmppActivity(), OnAccountUpdate {
                 )
                 HubDialogs()
             }
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            AppearanceState.refresh()
-            squircleBack?.updateEnabled(isExit = true)
         }
     }
 
