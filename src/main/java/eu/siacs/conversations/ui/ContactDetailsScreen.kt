@@ -162,11 +162,9 @@ internal fun ProfileDetailsLayout(
             ?.let { Rect(it.left, it.top, it.right, it.bottom) }
     }
     val returnTicket = remember(activity) { ProfileReturnMotion.ticket.takeIf { target != null && nameTarget != null } }
-    val avatarFrame = remember { arrayOfNulls<Rect>(1) }
-    val avatarCorner = remember { floatArrayOf(0f) }
     androidx.compose.runtime.DisposableEffect(returnTicket) {
         onDispose {
-            if (returnTicket != null && returnTicket.landing == null) ProfileReturnMotion.clear(returnTicket)
+            if (returnTicket != null) ProfileReturnMotion.clear(returnTicket)
         }
     }
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -208,13 +206,6 @@ internal fun ProfileDetailsLayout(
             backDirection = direction
             backActive = true
         }
-        fun transferToChat(): Boolean {
-            val ticket = returnTicket ?: return false
-            val frame = ticket.preview ?: return false
-            if (ProfileReturnMotion.ticket !== ticket) return false
-            ticket.landing = frame.copy(toolbar = events == null)
-            return true
-        }
         try {
             if (events == null) {
                 begin(1f)
@@ -230,14 +221,8 @@ internal fun ProfileDetailsLayout(
                 }
             }
             if (!backActive) begin(1f)
-            // A toolbar tap has no gesture frame. Give Compose a frame to capture the initial pose.
-            if (!sawGesture) repeat(2) { androidx.compose.runtime.withFrameNanos {} }
-            if (transferToChat()) {
-                activity?.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
-                committed = true
-                activity?.finish() ?: onBack()
-                return
-            }
+            // Once Back commits, keep rendering this window while letting touches reach chat.
+            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
             if (backActive) {
                 if (sawGesture) {
                     finishBackPageMotion(backStyle, backProgress) { gesture, finish ->
@@ -273,7 +258,8 @@ internal fun ProfileDetailsLayout(
             }
         } finally {
             if (backActive && !committed) {
-                returnTicket?.preview = null
+                returnTicket?.hideIdentity = false
+                window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
                 backActive = false
                 backProgress = 0f
                 backVertical = 0f
@@ -365,7 +351,7 @@ internal fun ProfileDetailsLayout(
         val activity = LocalContext.current as? android.app.Activity
         val dark = androidx.compose.foundation.isSystemInDarkTheme()
         val barSolid = ((s - metrics.toCircle) / (metrics.toCamera - metrics.toCircle)).coerceIn(0f, 1f) > 0.5f
-        androidx.compose.runtime.SideEffect {
+        if (!backActive) androidx.compose.runtime.SideEffect {
             activity?.window?.let {
                 androidx.core.view.WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightStatusBars = !dark && barSolid
             }
@@ -450,7 +436,6 @@ internal fun ProfileDetailsLayout(
                 destination = target?.translate(-rootOrigin),
                 travel = travel,
                 onClick = {},
-                onBackFrame = { rect, corner -> avatarFrame[0] = rect; avatarCorner[0] = corner },
             )
         }
         if (movingName && name != null) {
@@ -460,18 +445,7 @@ internal fun ProfileDetailsLayout(
             val startSize = if (flightStartsInToolbar) 22f else 28f
             val size = (startSize + (16f - startSize) * textProgress).sp
             if (returnTicket != null) androidx.compose.runtime.SideEffect {
-                val currentAvatar = avatarFrame[0]
-                if (currentAvatar != null && !currentAvatar.isEmpty) {
-                    val currentLeft = from.left + (to.left - from.left) * textProgress
-                    val currentTop = from.top + (to.top - from.top) * textProgress
-                    returnTicket.preview = ProfileReturnMotion.Frame(
-                        requireNotNull(target), requireNotNull(nameTarget), currentAvatar.translate(rootOrigin),
-                        Rect(currentLeft, currentTop,
-                            currentLeft + (from.width + (to.width - from.width) * textProgress).coerceAtLeast(1f),
-                            currentTop + to.height).translate(rootOrigin),
-                        avatarImage, tint, name, size.value, avatarCorner[0], toolbar = false,
-                    )
-                }
+                returnTicket.hideIdentity = true
             }
             Text(
                 name,

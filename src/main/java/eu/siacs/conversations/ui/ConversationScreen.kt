@@ -915,24 +915,11 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
         null -> 1f
     }
     val profileReturn = ProfileReturnMotion.ticket?.takeIf { it.chat == conversation?.getUuid() }
-    val profileLanding = profileReturn?.landing
     val statusAlpha = ChatNavigationMotion.destinationIdentityAlpha()
-    val identityAlpha = if (profileReturn?.preview != null) 0f else statusAlpha
+    val identityAlpha = if (profileReturn?.hideIdentity == true) 0f else statusAlpha
     var screenRootSize by remember(navigationTicket) { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var screenRootOrigin by remember(navigationTicket) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    Box(Modifier.fillMaxSize().pointerInput(profileLanding) {
-        if (profileLanding != null && profileReturn != null) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                    if (event.changes.any { it.pressed && !it.previousPressed }) {
-                        ProfileReturnMotion.clear(profileReturn)
-                        break
-                    }
-                }
-            }
-        }
-    }.onSizeChanged { screenRootSize = it }.onGloballyPositioned {
+    Box(Modifier.fillMaxSize().onSizeChanged { screenRootSize = it }.onGloballyPositioned {
         screenRootOrigin = it.boundsInWindow().topLeft
     }) {
     Scaffold(
@@ -1328,7 +1315,8 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                     else state.attachCardOpen.value = false
                 },
                 blurBehind = expressiveBlur,
-            ) { offset -> AttachCardOverlay(state, listener, offset, coverKeyboard) }
+                blurProgress = { state.attachProgress.value },
+            ) { inPanel -> AttachCardOverlay(state, listener, inPanel && coverKeyboard) }
         } else {
             AttachCardOverlay(state, listener)
         }
@@ -1456,9 +1444,6 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
             drawCard = false,
             progressOverride = revealProgress,
         )
-    }
-    if (profileReturn != null && profileLanding != null && screenRootSize.width > 0) {
-        ProfileReturnLanding(profileReturn, profileLanding, screenRootOrigin)
     }
     }
     // A picker-screen result to merge into the ongoing chat selection — set by the hosting
@@ -9034,7 +9019,7 @@ private fun InputBar(state: ConversationScreenState, listener: ConversationScree
                     state.attachCardOpen.value = true
                 },
                 modifier =
-                    Modifier.onGloballyPositioned { state.attachAnchor.value = it.boundsInWindow() }
+                    Modifier.onGloballyPositioned { state.attachAnchor.value = it.attachmentBoundsOnScreen() }
                         .graphicsLayer {
                             alpha = if (state.attachProgress.value > 0.002f) 0f else 1f
                         },

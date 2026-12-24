@@ -49,7 +49,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -95,7 +94,6 @@ private val HeaderHeight = 24.dp
 internal fun AttachCardOverlay(
     state: ConversationScreenState,
     listener: ConversationScreenListener,
-    hostToPanel: Offset? = null,
     coversKeyboard: Boolean = false,
 ) {
     val open = state.attachCardOpen.value
@@ -195,7 +193,7 @@ internal fun AttachCardOverlay(
             )
         } else emptyList()
 
-    var origin by remember { mutableStateOf(Offset.Zero) }
+    var origin by remember { mutableStateOf(Offset.Unspecified) }
     val statusHeight by animateDpAsState(
         targetValue = if (state.replyStatusPickerVisible.value) 340.dp else 48.dp,
         animationSpec = spring(dampingRatio = 0.9f, stiffness = 380f),
@@ -203,7 +201,7 @@ internal fun AttachCardOverlay(
     )
     BoxWithConstraints(
         Modifier.fillMaxSize()
-            .onGloballyPositioned { origin = it.positionInWindow() }
+            .onGloballyPositioned { origin = it.localToScreen(Offset.Zero) }
             // Anything outside the card closes it while it is open.
             .then(
                 if (open) {
@@ -215,6 +213,7 @@ internal fun AttachCardOverlay(
                 } else Modifier
             )
     ) {
+        if (!origin.x.isFinite() || !origin.y.isFinite()) return@BoxWithConstraints
         val cardWidth = min(maxWidth.value - 16f, 360f).dp
         val tileWidth = (cardWidth - Pad * 2 - Gap * 2) / 3
         val rows = (tiles.size + 2) / 3
@@ -222,7 +221,7 @@ internal fun AttachCardOverlay(
         val desiredHeight =
             Pad * 2 + HeaderHeight + 12.dp + TileHeight * rows + Gap * (rows - 1) + supportBlock +
                 if (conversation?.getMode() == Conversational.MODE_SINGLE) 8.dp + statusHeight else 0.dp
-        val reserved = if (hostToPanel != null && coversKeyboard) 0.dp else with(density) { state.inputBarHeightPx.intValue.toDp() }
+        val reserved = if (coversKeyboard) 0.dp else with(density) { state.inputBarHeightPx.intValue.toDp() }
         val availableHeight = (maxHeight - reserved - 16.dp).coerceAtLeast(1.dp)
         val cardHeight = minOf(desiredHeight, availableHeight)
 
@@ -244,7 +243,7 @@ internal fun AttachCardOverlay(
                     margin + with(density) { 48.dp.toPx() },
                     with(density) { maxHeight.toPx() } - barHeight + with(density) { 48.dp.toPx() },
                 )
-            } else anchor.translate((hostToPanel ?: Offset.Zero) - origin)
+            } else anchor.translate(-origin)
 
         val p = progress.value
         val left = lerp(a.left, targetLeft, p)

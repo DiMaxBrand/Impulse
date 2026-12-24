@@ -274,7 +274,6 @@ internal fun ProfileHeader(
     destination: androidx.compose.ui.geometry.Rect? = null,
     travel: Float = 0f,
     onClick: () -> Unit,
-    onBackFrame: ((androidx.compose.ui.geometry.Rect, Float) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val p1 = ease(((scroll) / metrics.toCircle).coerceIn(0f, 1f))
@@ -306,9 +305,6 @@ internal fun ProfileHeader(
     val roundness = lerpF(p1, 1f, travel)
     val topCorner = lerpF(0f, round, roundness).coerceAtMost(round)
     val bottomCorner = lerpF(metrics.bigCorner, round, roundness).coerceAtMost(round)
-    if (onBackFrame != null) androidx.compose.runtime.SideEffect {
-        onBackFrame(androidx.compose.ui.geometry.Rect(left, top, left + w, top + h), bottomCorner)
-    }
     var blend by remember { mutableFloatStateOf(0f) }
     val joinRadius = blend * ease(((1f - p2) / 0.12f).coerceIn(0f, 1f))
     val absorption = cameraAbsorption(p2, top - (metrics.camY + metrics.camR),

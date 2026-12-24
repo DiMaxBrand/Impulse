@@ -10,6 +10,9 @@ import android.window.OnBackInvokedDispatcher
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.ViewCompat
@@ -23,10 +26,11 @@ internal fun android.view.View.canCoverAttachmentKeyboard(): Boolean =
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
         ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true
 
-private fun android.view.View.windowToScreen(): Offset {
-    val screen = IntArray(2).also(::getLocationOnScreen)
-    val window = IntArray(2).also(::getLocationInWindow)
-    return Offset((screen[0] - window[0]).toFloat(), (screen[1] - window[1]).toFloat())
+internal fun LayoutCoordinates.attachmentBoundsOnScreen(): Rect {
+    val topLeft = localToScreen(Offset.Zero)
+    if (!topLeft.x.isFinite() || !topLeft.y.isFinite()) return Rect.Zero
+    val bottomRight = localToScreen(Offset(size.width.toFloat(), size.height.toFloat()))
+    return Rect(topLeft, bottomRight)
 }
 
 /** Hosts the whole dismiss layer above the IME without taking focus from the editor. */
@@ -35,15 +39,17 @@ private fun android.view.View.windowToScreen(): Offset {
 internal fun KeyboardAttachmentWindow(
     onBack: () -> Unit,
     blurBehind: Boolean = false,
-    content: @Composable (Offset?) -> Unit,
+    blurProgress: () -> Float,
+    content: @Composable (Boolean) -> Unit,
 ) {
     val host = LocalView.current
     val parent = rememberCompositionContext()
     val latestContent by rememberUpdatedState(content)
     val latestBack by rememberUpdatedState(onBack)
+    val latestBlurProgress by rememberUpdatedState(blurProgress)
     var useInlineFallback by remember(host) { mutableStateOf(false) }
     if (useInlineFallback) {
-        content(null)
+        content(false)
         return
     }
     DisposableEffect(host, parent, blurBehind) {
@@ -57,8 +63,6 @@ internal fun KeyboardAttachmentWindow(
         panel.setParentCompositionContext(parent)
         panel.setViewTreeLifecycleOwner(host.findViewTreeLifecycleOwner())
         panel.setViewTreeSavedStateRegistryOwner(host.findViewTreeSavedStateRegistryOwner())
-        val hostOffset = host.windowToScreen()
-        panel.setContent { latestContent(hostOffset - panel.windowToScreen()) }
         val metrics = manager.currentWindowMetrics
         val bounds = metrics.bounds
         val bars = metrics.windowInsets.getInsetsIgnoringVisibility(
@@ -80,7 +84,13 @@ internal fun KeyboardAttachmentWindow(
             setFitInsetsTypes(0)
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             if (blurBehind && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                configureAttachmentBackdrop(manager, host, this)
+                flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            }
+        }
+        panel.setContent {
+            latestContent(true)
+            if (blurBehind && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                AttachmentWindowBlur(manager, panel, params) { latestBlurProgress() }
             }
         }
         val added = try {
@@ -94,17 +104,12 @@ internal fun KeyboardAttachmentWindow(
             false
         }
         if (!added) useInlineFallback = true
-        val unregisterBlur =
-            if (added && blurBehind && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                observeAttachmentBlur(manager, host, panel, params)
-            } else null
         val unregisterBack =
             if (added && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerAttachmentBack(host) { latestBack() }
             } else null
         onDispose {
             unregisterBack?.invoke()
-            unregisterBlur?.invoke()
             panel.disposeComposition()
             if (added && panel.parent != null) manager.removeViewImmediate(panel)
         }
@@ -122,31 +127,28 @@ private fun registerAttachmentBack(host: android.view.View, dismiss: () -> Unit)
 
 
 @RequiresApi(Build.VERSION_CODES.S)
-private fun configureAttachmentBackdrop(
+@Composable
+private fun AttachmentWindowBlur(
     manager: WindowManager,
-    host: android.view.View,
-    params: WindowManager.LayoutParams,
-    enabled: Boolean = manager.isCrossWindowBlurEnabled,
-) {
-    params.flags = params.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND or
-        WindowManager.LayoutParams.FLAG_DIM_BEHIND
-    params.setBlurBehindRadius(if (enabled) (36f * host.resources.displayMetrics.density).toInt() else 0)
-    params.dimAmount = if (enabled) 0.20f else 0.38f
-}
-
-@RequiresApi(Build.VERSION_CODES.S)
-private fun observeAttachmentBlur(
-    manager: WindowManager,
-    host: android.view.View,
     panel: ComposeView,
     params: WindowManager.LayoutParams,
-): () -> Unit {
-    val listener = java.util.function.Consumer<Boolean> { enabled ->
-        if (panel.parent != null) {
-            configureAttachmentBackdrop(manager, host, params, enabled)
-            manager.updateViewLayout(panel, params)
+    progress: () -> Float,
+) {
+    var enabled by remember(manager) { mutableStateOf(manager.isCrossWindowBlurEnabled) }
+    DisposableEffect(manager, panel) {
+        val listener = java.util.function.Consumer<Boolean> { enabled = it }
+        manager.addCrossWindowBlurEnabledListener(panel.context.mainExecutor, listener)
+        onDispose { manager.removeCrossWindowBlurEnabledListener(listener) }
+    }
+    LaunchedEffect(panel) {
+        val maxRadius = 24f * panel.resources.displayMetrics.density
+        snapshotFlow {
+            if (enabled) (maxRadius * progress().coerceIn(0f, 1f)).roundToInt() else 0
+        }.collect { radius ->
+            if (panel.isAttachedToWindow) {
+                params.setBlurBehindRadius(radius)
+                manager.updateViewLayout(panel, params)
+            }
         }
     }
-    manager.addCrossWindowBlurEnabledListener(host.context.mainExecutor, listener)
-    return { manager.removeCrossWindowBlurEnabledListener(listener) }
 }

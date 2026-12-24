@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
+import eu.siacs.conversations.ui.attachmentBoundsOnScreen
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TransformOrigin
@@ -437,7 +438,7 @@ private fun AttachOrDiscardBubble(
         glass = backdrop,
         recording = !anchorHidden,
         modifier = Modifier.size(BubbleSize)
-            .onGloballyPositioned { onAnchor(it.boundsInWindow()) }
+            .onGloballyPositioned { onAnchor(it.attachmentBoundsOnScreen()) }
             .liquidMenuAnchor(attachMenu) {
                 Icon(
                     painter = painterResource(R.drawable.ic_attach_file_24dp),

@@ -116,7 +116,6 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         override fun handleOnBackStarted(backEvent: BackEventCompat) {
             predictiveReturnActive = false
             val c = conversation ?: return
-            ProfileReturnMotion.interruptLanding(c.getUuid())
             if (!ConversationsActivity.isTabletView(requireActivity())) {
                 predictiveReturnActive = ChatNavigationMotion.beginReturn(
                     c,
@@ -834,7 +833,6 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
 
     private fun performConversationBack(fromPredictiveGesture: Boolean = false) {
         val c = conversation
-        ProfileReturnMotion.interruptLanding(c?.getUuid())
         val activity = requireActivity()
         val returnStarted = c != null && !ConversationsActivity.isTabletView(activity) &&
             if (fromPredictiveGesture) {
