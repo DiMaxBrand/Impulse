@@ -12,6 +12,7 @@ import eu.siacs.conversations.xmpp.Jid
 import im.conversations.android.xmpp.model.correction.Replace
 import im.conversations.android.xmpp.model.hints.Store
 import im.conversations.android.xmpp.model.markers.Markable
+import im.conversations.android.xmpp.model.fallback.Body as FallbackBody
 import im.conversations.android.xmpp.model.fallback.Fallback
 import im.conversations.android.xmpp.model.reply.Reply
 import im.conversations.android.xmpp.model.retraction.Retract
@@ -55,8 +56,13 @@ class MessageGenerator(service: XmppConnectionService) : AbstractGenerator(servi
         }
         val repliedTo = message.repliedTo
         if (repliedTo != null) {
-            val to = conversation.getContact().getAddress().asBareJid().toString()
-            packet.addExtension(Reply.create(to, repliedTo))
+            val original = findReplyTarget(conversation, repliedTo)
+            val author = original?.let {
+                if (conversation.getMode() == Conversational.MODE_MULTI || it.status == Message.STATUS_RECEIVED) {
+                    it.counterpart
+                } else account.jid
+            }
+            packet.addExtension(Reply.create(author?.toString(), repliedTo))
         }
         return packet
     }
@@ -90,6 +96,23 @@ class MessageGenerator(service: XmppConnectionService) : AbstractGenerator(servi
         return packet
     }
 
+    private fun findReplyTarget(conversation: Conversation, id: String): Message? =
+        conversation.findMessageWithServerMsgId(id) ?: conversation.findMessageWithUuidOrRemoteId(id)
+
+    private fun replyQuote(message: Message): String? {
+        val replyId = message.repliedTo ?: return null
+        val original = findReplyTarget(message.conversation as Conversation, replyId) ?: return null
+        // Never expose an encrypted original in an unencrypted stanza.
+        if (original.encryption != Message.ENCRYPTION_NONE || original.isFileOrImage) return null
+        val body = original.body.trim()
+        if (body.isEmpty()) return null
+        val maxCodePoints = 240
+        val excerpt = if (body.codePointCount(0, body.length) > maxCodePoints) {
+            body.substring(0, body.offsetByCodePoints(0, maxCodePoints)).trimEnd() + "…"
+        } else body
+        return excerpt.lineSequence().joinToString("\n") { "> $it" } + "\n"
+    }
+
     fun generateChat(message: Message): im.conversations.android.xmpp.model.stanza.Message {
         val packet = preparePacket(message)
         val content: String
@@ -98,7 +121,18 @@ class MessageGenerator(service: XmppConnectionService) : AbstractGenerator(servi
             content = fileParams.url
             packet.addChild("x", Namespace.OOB).addChild("url").setContent(content)
         } else {
-            content = message.body
+            val quote = replyQuote(message)
+            content = if (quote == null) message.body else {
+                val range = FallbackBody().apply {
+                    setAttribute("start", "0")
+                    setAttribute("end", quote.codePointCount(0, quote.length).toString())
+                }
+                packet.addExtension(Fallback().apply {
+                    setAttribute("for", Namespace.REPLIES)
+                    addExtension(range)
+                })
+                quote + message.body
+            }
         }
         packet.setBody(content)
         return packet

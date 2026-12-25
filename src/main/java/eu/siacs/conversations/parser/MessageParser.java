@@ -287,6 +287,17 @@ public class MessageParser extends AbstractParser
                     AbstractParser.parseTimestamp(original, AbstractParser.parseTimestamp(packet));
         }
         final LocalizedContent body = packet.getBody();
+        final var replyElement = packet.getExtension(Reply.class);
+        final String visibleBody;
+        if (body == null) {
+            visibleBody = null;
+        } else if (replyElement != null && replyElement.getId() != null) {
+            final var quote = Fallback.get(packet, Reply.class,
+                    im.conversations.android.xmpp.model.fallback.Body.class);
+            visibleBody = quote.isPresent() ? quote.get().stripReplyQuote(body.content) : body.content;
+        } else {
+            visibleBody = body.content;
+        }
         final Element mucUserElement = packet.findChild("x", Namespace.MUC_USER);
         final boolean isTypeGroupChat =
                 packet.getType()
@@ -430,7 +441,7 @@ public class MessageParser extends AbstractParser
                         return;
                     } else if (remoteMsgId == null || Config.IGNORE_ID_REWRITE_IN_MUC) {
                         if (body != null) {
-                            Message message = conversation.findSentMessageWithBody(body.content);
+                            Message message = conversation.findSentMessageWithBody(visibleBody);
                             if (message != null) {
                                 mXmppConnectionService.markMessage(message, status);
                                 return;
@@ -520,7 +531,7 @@ public class MessageParser extends AbstractParser
                     message.setEncryption(Message.ENCRYPTION_DECRYPTED);
                 }
             } else {
-                message = new Message(conversation, body.content, Message.ENCRYPTION_NONE, status);
+                message = new Message(conversation, visibleBody, Message.ENCRYPTION_NONE, status);
                 if (body.count > 1) {
                     message.setBodyLanguage(body.language);
                 }
@@ -530,12 +541,11 @@ public class MessageParser extends AbstractParser
             message.setRemoteMsgId(remoteMsgId);
             message.setServerMsgId(serverMsgId);
             message.setCarbon(isCarbon);
-            final var replyElement = packet.getExtension(Reply.class);
             if (replyElement != null && replyElement.getId() != null) {
                 message.setRepliedTo(replyElement.getId());
             }
             message.setTime(timestamp);
-            if (body != null && body.content != null && body.content.equals(oobUrl)) {
+            if (visibleBody != null && visibleBody.equals(oobUrl)) {
                 message.setOob(true);
                 if (CryptoHelper.isPgpEncryptedUrl(oobUrl)) {
                     message.setEncryption(Message.ENCRYPTION_DECRYPTED);
