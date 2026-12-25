@@ -102,10 +102,16 @@ class MessageGenerator(service: XmppConnectionService) : AbstractGenerator(servi
 
     private fun replyQuote(message: Message): String? {
         val replyId = message.repliedTo ?: return null
-        val original = findReplyTarget(message.conversation as Conversation, replyId) ?: return null
+        val conversation = message.conversation as Conversation
+        val original = findReplyTarget(conversation, replyId) ?: return null
         // Never expose an encrypted original in an unencrypted stanza.
         if (original.encryption != Message.ENCRYPTION_NONE || original.isFileOrImage) return null
-        val body = MessageUtils.prepareQuote(original)
+        val legacyAnswer = if (original.repliedTo == null && original.body.startsWith("> ")) {
+            val history = ArrayList<Message>()
+            conversation.populateWithMessages(history)
+            MessageUtils.resolveLegacyReply(original, history)?.answer
+        } else null
+        val body = legacyAnswer ?: MessageUtils.prepareQuote(original)
         if (body.isEmpty()) return null
         val maxCodePoints = 240
         val excerpt = if (body.codePointCount(0, body.length) > maxCodePoints) {
