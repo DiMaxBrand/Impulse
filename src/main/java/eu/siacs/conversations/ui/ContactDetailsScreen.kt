@@ -67,11 +67,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -132,8 +136,9 @@ fun ContactDetailsScreen(state: ContactDetailsState, actions: ContactDetailsActi
         loadAvatar = { actions.avatar(1024) },
         onAvatar = actions::onAvatar,
         onBack = actions::onBack,
-    ) { titleAlpha, nameModifier ->
-        if (ui != null) DetailsBody(ui, state, actions, titleAlpha, nameModifier)
+        presence = ui?.presenceLabel,
+    ) { titleAlpha, nameModifier, presenceModifier ->
+        if (ui != null) DetailsBody(ui, state, actions, titleAlpha, nameModifier, presenceModifier)
     }
 }
 
@@ -145,7 +150,8 @@ internal fun ProfileDetailsLayout(
     onAvatar: () -> Unit,
     onBack: () -> Unit,
     allowPredictive: Boolean = true,
-    body: @Composable (Float, Modifier) -> Unit,
+    presence: String? = null,
+    body: @Composable (Float, Modifier, Modifier) -> Unit,
 ) {
     val glass = rememberLiquidGlassEnabled()
     val density = LocalDensity.current
@@ -172,6 +178,9 @@ internal fun ProfileDetailsLayout(
     }
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
     var bodyName by remember { mutableStateOf<Rect?>(null) }
+    var bodyPresence by remember { mutableStateOf<Rect?>(null) }
+    var toolbarPresence by remember { mutableStateOf<Rect?>(null) }
+    var flightPresence by remember { mutableStateOf<Rect?>(null) }
     var toolbarName by remember { mutableStateOf<Rect?>(null) }
     var flightName by remember { mutableStateOf<Rect?>(null) }
     var flightStartsInToolbar by remember { mutableStateOf(false) }
@@ -181,6 +190,18 @@ internal fun ProfileDetailsLayout(
     var backDirection by remember { mutableFloatStateOf(1f) }
     var backVertical by remember { mutableFloatStateOf(0f) }
     var backScroll by remember { mutableFloatStateOf(0f) }
+    var openProgress by remember {
+        mutableFloatStateOf(if (returnTicket?.opening == true && !AppearanceState.noMotion) 1f else 0f)
+    }
+    val opening = openProgress > 0f && !backActive
+    LaunchedEffect(returnTicket, name, bodyName != null, presence == null || bodyPresence != null) {
+        if (opening && name != null && bodyName != null && (presence == null || bodyPresence != null)) {
+            returnTicket?.opening = false
+            animate(1f, 0f, animationSpec = androidx.compose.animation.core.tween(
+                420, easing = androidx.compose.animation.core.FastOutSlowInEasing,
+            )) { value, _ -> if (!backActive) openProgress = value }
+        }
+    }
     val backStyle = AppearanceState.predictiveBackStyle
     val backWindowShape = rememberBackWindowShape()
     var backCommit by remember { mutableFloatStateOf(0f) }
@@ -199,6 +220,8 @@ internal fun ProfileDetailsLayout(
         var sawGesture = false
         val oldBackground = window?.decorView?.background
         fun begin(direction: Float) {
+            openProgress = 0f
+            returnTicket?.opening = false
             window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
             activity?.setTranslucent(true)
             backScroll = scroll.value.toFloat()
@@ -206,6 +229,7 @@ internal fun ProfileDetailsLayout(
                 bodyName?.let { body -> body.isEmpty || body.top <= toolbar.bottom } ?: true
             } ?: false
             flightName = if (flightStartsInToolbar) toolbarName else bodyName
+            flightPresence = if (flightStartsInToolbar) toolbarPresence else bodyPresence
             backDirection = direction
             backActive = true
         }
@@ -261,6 +285,7 @@ internal fun ProfileDetailsLayout(
             }
         } finally {
             if (backActive && !committed) {
+                returnTicket?.hideStatus = false
                 returnTicket?.hideIdentity = false
                 window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
                 backActive = false
@@ -343,8 +368,8 @@ internal fun ProfileDetailsLayout(
             circle = circle,
             circleTop = circleTop,
             camX = camera?.centerX ?: width / 2f,
-            camY = camera?.centerY ?: statusTop / 2f,
-            camR = camera?.radius ?: 0f,
+            camY = camera?.centerY ?: 0f,
+            camR = camera?.radius ?: with(density) { if (glass) 26.dp.toPx() else 22.dp.toPx() },
             hasCamera = camera != null,
             bigCorner = with(density) { 36.dp.toPx() },
         )
@@ -360,12 +385,54 @@ internal fun ProfileDetailsLayout(
             }
         }
 
+        var avatarDragX by remember { mutableFloatStateOf(0f) }
+        var draggingAvatar by remember { mutableStateOf(false) }
+        val avatarStops = listOf(0, metrics.toCircle.toInt(), metrics.toCamera.toInt())
+        LaunchedEffect(draggingAvatar) {
+            if (!draggingAvatar) {
+                launch {
+                    if (avatarDragX != 0f) {
+                        animate(avatarDragX, 0f, animationSpec = spring(dampingRatio = 0.85f, stiffness = 440f)) { x, _ ->
+                            avatarDragX = x
+                        }
+                    }
+                }
+            }
+        }
+        val avatarDrag = Modifier.pointerInput(scroll, metrics.toCircle, metrics.toCamera, metrics.camR, glass) {
+            detectDragGestures(
+                onDragStart = { draggingAvatar = true },
+                onDragEnd = {
+                    draggingAvatar = false
+                    if (scroll.value in 1 until avatarStops.last()) scope.launch {
+                        val stop = avatarStops.minBy { kotlin.math.abs(it - scroll.value) }
+                        scroll.animateScrollTo(stop, spring(dampingRatio = 0.9f, stiffness = 260f))
+                    }
+                },
+                onDragCancel = { draggingAvatar = false },
+            ) { change, delta ->
+                change.consume()
+                val distance = avatarStops.minOf { kotlin.math.abs(scroll.value - it) }.toFloat()
+                val resistance = 0.42f + 0.58f * (distance / 25.dp.toPx()).coerceIn(0f, 1f)
+                val vertical = (-delta.y * resistance).coerceAtMost(
+                    (metrics.toCamera.toInt() - scroll.value).coerceAtLeast(0).toFloat(),
+                )
+                scroll.dispatchRawDelta(vertical)
+                val atCamera = scroll.value >= metrics.toCamera - 1f
+                val pullResistance = if (atCamera && kotlin.math.abs(avatarDragX) < 36.dp.toPx()) {
+                    if (glass) 0.42f else 0.57f
+                } else 0.85f
+                val limit = (metrics.width / 2f - metrics.camR).coerceAtLeast(0f)
+                avatarDragX = (avatarDragX + delta.x * pullResistance).coerceIn(-limit, limit)
+            }
+        }
+
         // Observe idle without keying the effect on isScrollInProgress. animateScrollTo
         // itself sets that flag, so using it as a key cancels the settle as soon as it starts.
         LaunchedEffect(scroll, metrics.toCircle, metrics.toCamera) {
             val stops = listOf(0, metrics.toCircle.toInt(), metrics.toCamera.toInt())
             snapshotFlow { scroll.isScrollInProgress }.collect { scrolling ->
-                if (scrolling || AppearanceState.noMotion) return@collect
+                if (scrolling || draggingAvatar || AppearanceState.noMotion) return@collect
                 val position = scroll.value
                 if (position !in 1 until stops.last()) return@collect
                 val nearest = stops.minByOrNull { kotlin.math.abs(it - position) } ?: position
@@ -382,19 +449,21 @@ internal fun ProfileDetailsLayout(
             }
         }
 
-        val initial = if (backActive) backScroll else s
-        val inCamera = metrics.hasCamera && initial > metrics.toCircle
+        val initial = if (backActive) backScroll.coerceAtMost(metrics.toCamera) else s
+        val inCamera = initial > metrics.toCircle
         val threshold = if (inCamera) 0.15f else 0f
-        val avatarProgress = backProgress + (1f - backProgress) * backCommit
+        val avatarProgress = if (opening) openProgress else backProgress + (1f - backProgress) * backCommit
         val afterThreshold = ((avatarProgress - threshold) / (1f - threshold)).coerceIn(0f, 1f)
         // Ease the emergence while keeping the endpoint and total Back duration fixed.
         val release = if (inCamera) {
             afterThreshold - 0.45f * afterThreshold * (1f - afterThreshold) * (1f - afterThreshold)
         } else afterThreshold
-        val form = (release / 0.55f).coerceIn(0f, 1f)
+        val form = (release / (if (inCamera) 0.43f else 0.55f)).coerceIn(0f, 1f)
         val easedForm = form * form * (3f - 2f * form)
-        val avatarScroll = if (backActive) initial + (metrics.toCircle - initial) * easedForm else s
-        val travel = if (backActive) release * release * (3f - 2f * release) else 0f
+        val avatarScroll = if (backActive || opening) initial + (metrics.toCircle - initial) * easedForm else s
+        // Let the avatar clear the camera before the flight pulls it toward the chat.
+        val flight = if (inCamera) ((release - 0.28f) / 0.72f).coerceIn(0f, 1f) else release
+        val travel = if (backActive || opening) flight * flight * (3f - 2f * flight) else 0f
         val bodyShift = if (backActive && inCamera) {
             (initial - metrics.toCircle).coerceAtMost(with(density) { 84.dp.toPx() }) * easedForm
         } else 0f
@@ -405,17 +474,27 @@ internal fun ProfileDetailsLayout(
         val detailsLayer = Modifier.fillMaxSize().graphicsLayer {
             if (backActive) applyBackPageMotion(backStyle, backProgress, backDirection, backVertical, backCommit, backWindowShape)
         }
-        val movingName = backActive && nameTarget != null && flightName?.isEmpty == false
+        val nameFrom = if (opening) bodyName else flightName
+        val movingName = (backActive || opening) && nameTarget != null && nameFrom?.isEmpty == false
+        val presenceFrom = if (opening) bodyPresence else flightPresence
+        val presenceTarget = returnTicket?.statusBounds
+        val movingPresence = (opening || backActive) && presence != null &&
+            presence == returnTicket?.identity?.status && presenceFrom?.isEmpty == false && presenceTarget?.isEmpty == false
+        androidx.compose.runtime.SideEffect {
+            returnTicket?.hideStatus = backActive && movingPresence
+        }
         Box(detailsLayer) {
             Box(Modifier.fillMaxSize().layerBackdrop(backdrop).background(MaterialTheme.colorScheme.surface)) {
                 if (name != null) {
-                    Column(Modifier.fillMaxSize().verticalScroll(scroll, enabled = !backActive)
-                        .graphicsLayer { translationY = bodyShift }) {
+                    Column(Modifier.fillMaxSize().verticalScroll(scroll, enabled = !backActive && !opening)
+                        .graphicsLayer { translationY = bodyShift; alpha = 1f - openProgress }) {
                         Spacer(Modifier.height(with(density) { bigHeight.toDp() }))
                         val mergeProgress = ((s - metrics.toCircle) / (metrics.toCamera - metrics.toCircle)).coerceIn(0f, 1f)
                         body(
-                            if (movingName) 0f else profileTitleAlphas(mergeProgress).first,
+                            if (movingName || opening) 0f else profileTitleAlphas(mergeProgress).first,
                             Modifier.onGloballyPositioned { if (!backActive) bodyName = it.boundsInWindow() },
+                            Modifier.onGloballyPositioned { if (!backActive) bodyPresence = it.boundsInWindow() }
+                                .graphicsAlpha(if (movingPresence) 0f else 1f),
                         )
                         Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars).height(40.dp))
                     }
@@ -423,17 +502,42 @@ internal fun ProfileDetailsLayout(
                     Box(Modifier.fillMaxWidth().height(110.dp).background(Brush.verticalGradient(
                         listOf(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f * barProgress), Color.Transparent),
                     )))
-                    if (!backActive) {
-                        ProfileHeader(avatarImage, tint, s, pull.value, metrics, glass, tilt, avatarScrollState = scroll, onClick = onAvatar)
+                    if (!backActive && !opening) {
+                        ProfileHeader(
+                            avatarImage, tint, s, pull.value, metrics, glass, tilt,
+                            avatarScrollState = scroll,
+                            dragModifier = if (glass || !metrics.hasCamera) avatarDrag else null,
+                            dragX = avatarDragX,
+                            onClick = onAvatar,
+                        )
                     }
                 }
             }
             TopBar(name.orEmpty(), s, metrics, glass, glassStack, toolbarBack, movingName,
-                Modifier.onGloballyPositioned { if (!backActive) toolbarName = it.boundsInWindow() })
+                Modifier.onGloballyPositioned { if (!backActive) toolbarName = it.boundsInWindow() },
+                presence,
+                Modifier.onGloballyPositioned { if (!backActive) toolbarPresence = it.boundsInWindow() }
+                    .graphicsAlpha(if (movingPresence) 0f else 1f),
+            )
         }
-        if (backActive && name != null) {
+        if ((glass || !metrics.hasCamera) && !backActive && !opening &&
+            (s >= metrics.toCamera.toInt() || draggingAvatar)
+        ) {
+            // Start below the system gesture area so pulling from the cutout reaches the app.
+            Box(
+                Modifier.offset {
+                    IntOffset(
+                        (metrics.camX - 26.dp.toPx()).roundToInt(),
+                        maxOf(statusTop, metrics.camY + metrics.camR).roundToInt(),
+                    )
+                }.size(52.dp, 44.dp).then(avatarDrag),
+            )
+        }
+
+        if ((backActive || opening) && name != null) {
             ProfileHeader(
-                bitmap = avatarImage,
+                bitmap = if (opening && openProgress > 0.5f) returnTicket?.identity?.avatar ?: avatarImage
+                    else avatarImage ?: returnTicket?.identity?.avatar,
                 tint = tint,
                 scroll = avatarScroll,
                 pull = pull.value * (1f - travel),
@@ -446,20 +550,20 @@ internal fun ProfileDetailsLayout(
             )
         }
         if (movingName && name != null) {
-            val from = requireNotNull(flightName).translate(-rootOrigin)
+            val from = requireNotNull(nameFrom).translate(-rootOrigin)
             val to = requireNotNull(nameTarget).translate(-rootOrigin)
-            val textProgress = backProgress + (1f - backProgress) * backCommit
-            if (returnTicket != null) androidx.compose.runtime.SideEffect {
+            val textProgress = avatarProgress
+            if (backActive && returnTicket != null) androidx.compose.runtime.SideEffect {
                 returnTicket.hideIdentity = true
             }
             val typography = MaterialTheme.typography
-            val sourceStyle = if (flightStartsInToolbar) typography.titleLarge else typography.headlineMedium
+            val sourceStyle = if (!opening && flightStartsInToolbar) typography.titleLarge else typography.headlineMedium
             val destinationStyle = typography.titleMedium
             val measurer = rememberTextMeasurer()
             val source = measurer.measure(
                 name,
                 style = sourceStyle,
-                maxLines = if (flightStartsInToolbar) 1 else 2,
+                maxLines = if (!opening && flightStartsInToolbar) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
                 constraints = Constraints(maxWidth = from.width.roundToInt().coerceAtLeast(1)),
             )
@@ -494,6 +598,30 @@ internal fun ProfileDetailsLayout(
                     }
                 }
             }
+        }
+        if (movingPresence && presence != null) {
+            val from = requireNotNull(presenceFrom).translate(-rootOrigin)
+            val to = requireNotNull(presenceTarget).translate(-rootOrigin)
+            val p = avatarProgress.coerceIn(0f, 1f)
+            val width = (from.width + (to.width - from.width) * p).coerceAtLeast(1f)
+            val sourceSize = if (!opening && flightStartsInToolbar) {
+                MaterialTheme.typography.labelMedium.fontSize.value
+            } else MaterialTheme.typography.bodyLarge.fontSize.value
+            val destinationStyle = MaterialTheme.typography.labelMedium
+            val fontSize = sourceSize + (destinationStyle.fontSize.value - sourceSize) * p
+            Text(
+                presence,
+                modifier = Modifier.offset {
+                    IntOffset(
+                        (from.left + (to.left - from.left) * p).roundToInt(),
+                        (from.top + (to.top - from.top) * p).roundToInt(),
+                    )
+                }.width(with(density) { width.toDp() }).clearAndSetSemantics {},
+                style = destinationStyle.copy(fontSize = fontSize.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = returnTicket?.identity?.statusLines ?: 1,
+                overflow = TextOverflow.Clip,
+            )
         }
     }
 }
@@ -532,6 +660,8 @@ private fun TopBar(
     onBack: () -> Unit,
     hideTitle: Boolean,
     nameModifier: Modifier,
+    presence: String?,
+    presenceModifier: Modifier,
 ) {
     val p = ((scroll - metrics.toCircle) / (metrics.toCamera - metrics.toCircle)).coerceIn(0f, 1f)
     Box(Modifier.fillMaxSize()) {
@@ -553,14 +683,21 @@ private fun TopBar(
                 ) { back() }
             }
             Spacer(Modifier.width(12.dp))
-            Text(
-                title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).then(nameModifier).graphicsAlpha(if (hideTitle) 0f else profileTitleAlphas(p).second),
-            )
+            Column(Modifier.weight(1f).graphicsAlpha(if (hideTitle) 0f else profileTitleAlphas(p).second)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = nameModifier,
+                )
+                if (presence != null) Text(
+                    presence, modifier = presenceModifier, style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -570,7 +707,7 @@ private fun Modifier.graphicsAlpha(alpha: Float): Modifier = this.alpha(alpha)
 // ─── Body ────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun DetailsBody(ui: ContactDetailsUi, state: ContactDetailsState, actions: ContactDetailsActions, titleAlpha: Float, nameModifier: Modifier) {
+private fun DetailsBody(ui: ContactDetailsUi, state: ContactDetailsState, actions: ContactDetailsActions, titleAlpha: Float, nameModifier: Modifier, presenceModifier: Modifier) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -587,7 +724,7 @@ private fun DetailsBody(ui: ContactDetailsUi, state: ContactDetailsState, action
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             if (ui.presenceLabel != null) {
-                Text(ui.presenceLabel, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(ui.presenceLabel, modifier = presenceModifier, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (ui.tags.isNotEmpty()) {

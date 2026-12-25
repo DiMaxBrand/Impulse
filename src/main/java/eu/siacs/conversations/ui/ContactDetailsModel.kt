@@ -15,7 +15,6 @@ import eu.siacs.conversations.ui.util.Attachment
 import eu.siacs.conversations.utils.ContactGenderOverride
 import eu.siacs.conversations.utils.CryptoHelper
 import eu.siacs.conversations.utils.NameGenderGuesser
-import im.conversations.android.xmpp.model.stanza.Presence
 import org.openintents.openpgp.util.OpenPgpUtils
 
 /*
@@ -154,13 +153,17 @@ object ContactDetailsPresenter {
         }
 
         val availability = contact.getShownStatus()
-        val presenceLabel = when (availability) {
-            Presence.Availability.CHAT, Presence.Availability.ONLINE -> context.getString(R.string.presence_online)
-            Presence.Availability.AWAY -> context.getString(R.string.presence_away)
-            Presence.Availability.XA -> context.getString(R.string.presence_xa)
-            Presence.Availability.DND -> context.getString(R.string.presence_dnd)
-            else -> null
-        }
+        val presenceLabel = formatProfilePresence(
+            context, contact, availability,
+            eu.siacs.conversations.utils.UIHelper.resolveGender(context, contact) ==
+                eu.siacs.conversations.utils.NameGenderGuesser.Gender.FEMININE,
+            contact.lastUserInteraction.takeIf {
+                eu.siacs.conversations.AppSettings(context).isBroadcastLastActivity &&
+                    contact.getAccount().xmppConnection
+                        ?.getManager(eu.siacs.conversations.xmpp.manager.JingleManager::class.java)
+                        ?.getOngoingRtpConnection(contact)?.isPresent != true
+            },
+        )
 
         // OMEMO devices (the fingerprints stay at the bottom of the screen).
         val keys = ArrayList<FingerprintRowUi>()

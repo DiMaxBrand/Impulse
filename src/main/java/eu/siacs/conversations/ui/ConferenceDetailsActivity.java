@@ -123,6 +123,9 @@ public class ConferenceDetailsActivity extends XmppActivity
         intent.putExtra("profile_back_avatar", avatarBounds);
         intent.putExtra("profile_back_name", nameBounds);
         activity.startActivity(intent);
+        if (avatarBounds != null && nameBounds != null && !AppearanceState.INSTANCE.getNoMotion()) {
+            activity.overridePendingTransition(0, 0);
+        }
     }
 
     private final OnClickListener mNotifyStatusClickListener =

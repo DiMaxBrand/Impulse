@@ -915,8 +915,9 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
         null -> 1f
     }
     val profileReturn = ProfileReturnMotion.ticket?.takeIf { it.chat == conversation?.getUuid() }
-    val statusAlpha = ChatNavigationMotion.destinationIdentityAlpha()
-    val identityAlpha = if (profileReturn?.hideIdentity == true) 0f else statusAlpha
+    val navigationAlpha = ChatNavigationMotion.destinationIdentityAlpha()
+    val identityAlpha = if (profileReturn?.hideIdentity == true) 0f else navigationAlpha
+    val statusAlpha = if (profileReturn?.hideStatus == true) 0f else navigationAlpha
     var screenRootSize by remember(navigationTicket) { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var screenRootOrigin by remember(navigationTicket) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     Box(Modifier.fillMaxSize().onSizeChanged { screenRootSize = it }.onGloballyPositioned {
@@ -2065,7 +2066,8 @@ private fun ConversationTopBar(
                         modifier = Modifier.onGloballyPositioned { onNameBounds(it.boundsInWindow()) }
                             .graphicsLayer { alpha = identityAlpha },
                     )
-                    val subtitle: String? = chatSubtitle(conversation, header)
+                    val subtitle = chatSubtitle(conversation, header)
+                    RecordChatProfileIdentity(conversation, header, subtitle, 1)
                     if (subtitle != null) {
                         Text(
                             text = subtitle,
@@ -2354,13 +2356,25 @@ internal fun rememberChatHeaderState(conversation: Conversation?, revision: Int)
 /** The line under the contact's name: "typing…", their status, "last seen …", or null. */
 @Composable
 internal fun chatSubtitle(conversation: Conversation?, header: ChatHeaderState): String? {
-    val context = LocalContext.current
-    val availability = header.availability
-    val isTyping = header.isTyping
+    return formatProfilePresence(
+        LocalContext.current,
+        conversation?.let { runCatching { it.getContact() }.getOrNull() },
+        header.availability, header.isFeminine, header.lastUserInteraction, header.isTyping,
+    )
+}
+
+internal fun formatProfilePresence(
+    context: android.content.Context,
+    contact: eu.siacs.conversations.entities.Contact?,
+    availability: Presence.Availability?,
+    isFeminine: Boolean,
+    lastUserInteraction: im.conversations.android.xmpp.model.idle.LastUserInteraction?,
+    isTyping: Boolean = false,
+): String? {
     // Only the Idle variant carries genuine "last seen at time X" data — Online
     // just means "no XEP-0319 Idle element on this presence".
     val idleInteraction =
-        header.lastUserInteraction
+        lastUserInteraction
             as? im.conversations.android.xmpp.model.idle.LastUserInteraction.Idle
     // For Away/Extended away specifically, the label is redundant once we have a
     // real timing to show instead — "last seen just now" already says he just
@@ -2370,24 +2384,24 @@ internal fun chatSubtitle(conversation: Conversation?, header: ChatHeaderState):
     // timing is supplementary there, not a replacement.
     val statusLabel: String? =
         when {
-            isTyping -> stringResource(R.string.typing_indicator)
+            isTyping -> context.getString(R.string.typing_indicator)
             availability == Presence.Availability.CHAT ||
                 availability == Presence.Availability.ONLINE ->
-                stringResource(R.string.presence_online)
+                context.getString(R.string.presence_online)
             availability == Presence.Availability.AWAY ->
                 if (idleInteraction != null) null
-                else stringResource(
-                    if (header.isFeminine) R.string.presence_away_feminine
+                else context.getString(
+                    if (isFeminine) R.string.presence_away_feminine
                     else R.string.presence_away
                 )
             availability == Presence.Availability.XA ->
                 if (idleInteraction != null) null
-                else stringResource(
-                    if (header.isFeminine) R.string.presence_xa_feminine
+                else context.getString(
+                    if (isFeminine) R.string.presence_xa_feminine
                     else R.string.presence_xa
                 )
             availability == Presence.Availability.DND ->
-                stringResource(R.string.presence_dnd)
+                context.getString(R.string.presence_dnd)
             else -> null
         }
     val lastSeenText: String? =
@@ -2399,7 +2413,7 @@ internal fun chatSubtitle(conversation: Conversation?, header: ChatHeaderState):
             UIHelper.lastUserInteraction(
                 context,
                 idleInteraction,
-                conversation?.let { runCatching { it.getContact() }.getOrNull() },
+                contact,
             )
         } else null
     return when {

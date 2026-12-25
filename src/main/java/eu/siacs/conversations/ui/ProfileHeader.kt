@@ -103,6 +103,7 @@ uniform float2 av;
 uniform float2 avR;
 uniform float soft;
 uniform float edgeSoft;
+uniform float topEdge;
 
 float sdBody(float2 p, float2 halfSize) {
     float r = min(halfSize.x, halfSize.y);
@@ -115,11 +116,11 @@ float smin(float a, float b, float k) {
     return min(a, b) - h * h * h * k / 6.0;
 }
 half4 main(float2 p) {
-    float dCam = length(p - cam) - camR;
+    float dCam = topEdge > 0.5 ? p.y : length(p - cam) - camR;
     float dAv = sdBody(p - av, avR);
     float d = smin(dCam, dAv, soft);
     // Dissolve the boundary of the actual merged body, not a separate circle around it.
-    float2 axis = (av - cam) / max(length(av - cam), 0.001);
+    float2 axis = topEdge > 0.5 ? float2(0.0, 1.0) : (av - cam) / max(length(av - cam), 0.001);
     float r = min(avR.x, avR.y);
     float extent = dot(abs(axis), avR - float2(r)) + r;
     float capDepth = dot(p - av, axis) + extent;
@@ -136,7 +137,8 @@ half4 main(float2 p) {
     float join = contact * (1.0 - smoothstep(0.0, reach, max(capDepth, 0.0)));
     // A small opaque margin absorbs the last coloured sliver before it reaches
     // the physical cutout. The union still bounds it, so no extra dot remains.
-    float lens = 1.0 - smoothstep(camR * 1.2, camR + max(camR * 0.7, 1.0), length(p - cam));
+    float lens = topEdge > 0.5 ? 1.0 - smoothstep(0.0, max(r * 0.8, 1.0), p.y) :
+        1.0 - smoothstep(camR * 1.2, camR + max(camR * 0.7, 1.0), length(p - cam));
     float shade = max(lens, join);
     float photo = clamp(0.5 - dAv, 0.0, 1.0);
     // Draw across the photo boundary in one pass, including the blurred outer
@@ -155,11 +157,11 @@ internal fun cameraMergePose(
     metrics: HeaderMetrics, progress: Float, x: Float, y: Float, width: Float, height: Float,
 ): CameraMergePose {
     val p = progress.coerceIn(0f, 1f)
-    val radius = if (metrics.hasCamera) metrics.camR.coerceAtLeast(0.5f) else 0.5f
+    val radius = metrics.camR.coerceAtLeast(0.5f)
     val stretch = 1f + 0.22f * sin(p * Math.PI.toFloat())
     return CameraMergePose(
         lerpF(x, if (metrics.hasCamera) metrics.camX else metrics.width / 2f, p),
-        lerpF(y, if (metrics.hasCamera) metrics.camY else 0f, p),
+        lerpF(y, if (metrics.hasCamera) metrics.camY else -radius, p),
         lerpF(width, radius * 2f, p) / sqrt(stretch),
         lerpF(height, radius * 2f, p) * stretch,
     )
@@ -276,6 +278,8 @@ internal fun ProfileHeader(
     destination: androidx.compose.ui.geometry.Rect? = null,
     travel: Float = 0f,
     avatarScrollState: ScrollState? = null,
+    dragModifier: Modifier? = null,
+    dragX: Float = 0f,
     onClick: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -283,7 +287,10 @@ internal fun ProfileHeader(
     val p2raw = ease(((scroll - metrics.toCircle) / (metrics.toCamera - metrics.toCircle)).coerceIn(0f, 1f))
     // One scroll-driven geometry for both the photo and its black body. A separate spring
     // here lagged behind the expanding header when reversing direction.
-    val p2 = p2raw
+    val cameraGrip = with(density) { (if (glass) 13.dp else 8.dp).toPx() } * p2raw
+    val visibleDragX = kotlin.math.sign(dragX) * (kotlin.math.abs(dragX) - cameraGrip).coerceAtLeast(0f)
+    val lateralPull = (kotlin.math.abs(visibleDragX) / with(density) { 112.dp.toPx() }).coerceIn(0f, 1f)
+    val p2 = p2raw * (1f - 0.65f * ease(lateralPull))
 
     // Big -> circle: the box is drawn together.
     val circleL = (metrics.width - metrics.circle) / 2f
@@ -297,7 +304,10 @@ internal fun ProfileHeader(
     val cy1 = (t1 + b1) / 2f
 
     // End inside the actual cutout, not as a second dot underneath it.
-    val pose = cameraMergePose(metrics, p2, cx1, cy1, w1, h1)
+    val pose = cameraMergePose(metrics, p2, cx1, cy1, w1, h1).let {
+        val stretch = 1f + lateralPull * if (glass) 0.20f else 0.11f
+        it.copy(x = it.x + visibleDragX, width = it.width * stretch, height = it.height / sqrt(stretch))
+    }
     val cx = destination?.let { lerpF(pose.x, it.center.x, travel) } ?: pose.x
     val cy = destination?.let { lerpF(pose.y, it.center.y, travel) } ?: pose.y
     val w = destination?.let { lerpF(pose.width, it.width, travel) } ?: pose.width
@@ -309,11 +319,23 @@ internal fun ProfileHeader(
     val topCorner = lerpF(0f, round, roundness).coerceAtMost(round)
     val bottomCorner = lerpF(metrics.bigCorner, round, roundness).coerceAtMost(round)
     var blend by remember { mutableFloatStateOf(0f) }
-    val joinRadius = blend * ease(((1f - p2) / 0.12f).coerceIn(0f, 1f))
-    val absorption = cameraAbsorption(p2, top - (metrics.camY + metrics.camR),
+    val cameraVector = Offset(cx - metrics.camX, cy - metrics.camY)
+    val cameraDistance = cameraVector.getDistance()
+    val direction = cameraVector / cameraDistance.coerceAtLeast(1f)
+    val avatarRadius = min(w, h) / 2f
+    val avatarExtent = kotlin.math.abs(direction.x) * (w / 2f - avatarRadius) +
+        kotlin.math.abs(direction.y) * (h / 2f - avatarRadius) + avatarRadius
+    val cameraGap = if (metrics.hasCamera) cameraDistance - metrics.camR - avatarExtent else top
+    val mergeReach = with(density) { (if (!metrics.hasCamera && glass) 48.dp else 32.dp).toPx() }
+    val proximity = (1f - cameraGap / mergeReach).coerceIn(0f, 1f)
+    val join = if (destination != null || dragModifier != null || !metrics.hasCamera) {
+        with(density) { (if (!metrics.hasCamera && glass) 58.dp else if (!metrics.hasCamera) 42.dp else 12.dp).toPx() } *
+            ease(proximity)
+    } else blend
+    val joinRadius = join * ease(((1f - p2) / 0.12f).coerceIn(0f, 1f))
+    val absorption = cameraAbsorption(p2, cameraGap,
         with(density) { 32.dp.toPx() })
-    val blurAmount = if (metrics.hasCamera) cameraBlurAmount(p2,
-        top - (metrics.camY + metrics.camR), with(density) { 64.dp.toPx() }) else 0f
+    val blurAmount = cameraBlurAmount(p2, cameraGap, with(density) { 64.dp.toPx() })
     // A blurred backing is exposed only near the curved join by the sharp layer's mask.
     val photoBlurPx = with(density) { 24.dp.toPx() }
     val photoBlur = remember(photoBlurPx) {
@@ -338,7 +360,7 @@ internal fun ProfileHeader(
         val cameraShape = remember { FluidShape(0) }
         val avatarShape = remember { FluidShape(1) }
         val currentPose by rememberUpdatedState(pose)
-        if (p2 < 1f) LaunchedEffect(bridges) {
+        if (p2 < 1f && destination == null && dragModifier == null) LaunchedEffect(bridges) {
             var previous = 0L
             while (true) {
                 val now = withFrameNanos { it }
@@ -403,7 +425,9 @@ internal fun ProfileHeader(
             .clip(RoundedCornerShape(topStart = with(density) { topCorner.toDp() }, topEnd = with(density) { topCorner.toDp() },
                 bottomEnd = with(density) { bottomCorner.toDp() }, bottomStart = with(density) { bottomCorner.toDp() }))
             .then(
-                if (avatarScrollState != null && p2 < 1f) {
+                if (dragModifier != null) {
+                    dragModifier.clickable(enabled = p2raw < 1f, onClick = onClick)
+                } else if (avatarScrollState != null && p2raw < 1f) {
                     Modifier.scrollable(
                         state = avatarScrollState,
                         orientation = Orientation.Vertical,
@@ -429,7 +453,10 @@ internal fun ProfileHeader(
         Box(Modifier.fillMaxSize().graphicsLayer {
             renderEffect = if (sharpMask != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 sharpMask.setFloatUniform("halfSize", size.width / 2f, size.height / 2f)
-                sharpMask.setFloatUniform("cam", metrics.camX - left.roundToInt(), metrics.camY - top.roundToInt())
+                sharpMask.setFloatUniform(
+                    "cam", (if (metrics.hasCamera) metrics.camX else cx) - left.roundToInt(),
+                    metrics.camY - top.roundToInt(),
+                )
                 sharpMask.setFloatUniform("amount", blurAmount)
                 RenderEffect.createRuntimeShaderEffect(sharpMask, "content").asComposeRenderEffect()
             } else null
@@ -447,7 +474,7 @@ internal fun ProfileHeader(
             ))
         }
     }
-    if (metrics.hasCamera && p2 > 0.01f) {
+    if (p2 > 0.01f && p2 < 1f) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             // The same kind of merging as the playground's glass: the two shapes are distance fields, joined with a smooth
             // minimum. Only nearby shapes join; there is no line drawn across an empty gap.
@@ -463,11 +490,29 @@ internal fun ProfileHeader(
                 // Identical to the playground: attraction starts only within reach,
                 // broadens at both bodies and narrows naturally at the middle.
                 shader.setFloatUniform("soft", joinRadius)
-                shader.setFloatUniform("edgeSoft", if (glass) 18.dp.toPx() * cameraHaloProgress(p2) else 0f)
+                shader.setFloatUniform("topEdge", if (metrics.hasCamera) 0f else 1f)
+                shader.setFloatUniform("edgeSoft", if (glass && metrics.hasCamera) 18.dp.toPx() * cameraHaloProgress(p2) else 0f)
                 drawRect(
                     ShaderBrush(shader),
                     topLeft = Offset.Zero,
                     size = androidx.compose.ui.geometry.Size(size.width, min(size.height, metrics.circleTop + metrics.circle + soft * 4f)),
+                )
+            }
+        } else if (!metrics.hasCamera && joinRadius > 0f) {
+            // A curved neck from the edge to the photo on devices without RuntimeShader.
+            Canvas(Modifier.fillMaxSize()) {
+                val halfNeck = min(w * 0.34f, joinRadius)
+                val shoulder = halfNeck + joinRadius * 0.85f
+                val end = (top + h * 0.23f).coerceAtLeast(0f)
+                if (end > 0f) drawPath(
+                    androidx.compose.ui.graphics.Path().apply {
+                        moveTo(cx - shoulder, 0f)
+                        cubicTo(cx - halfNeck, 0f, cx - halfNeck, end, cx - halfNeck, end)
+                        lineTo(cx + halfNeck, end)
+                        cubicTo(cx + halfNeck, end, cx + halfNeck, 0f, cx + shoulder, 0f)
+                        close()
+                    },
+                    Color.Black,
                 )
             }
         }

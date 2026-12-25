@@ -770,6 +770,9 @@ public abstract class XmppActivity extends ActionBarActivity {
         intent.putExtra("profile_back_avatar", avatarBounds);
         intent.putExtra("profile_back_name", nameBounds);
         startActivity(intent);
+        if (avatarBounds != null && nameBounds != null && !AppearanceState.INSTANCE.getNoMotion()) {
+            overridePendingTransition(0, 0);
+        }
     }
 
     public void switchToAccount(Account account, String fingerprint) {

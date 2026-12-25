@@ -213,6 +213,7 @@ private fun LiquidTopBarBody(
                             )
                         }
                         val subtitle = chatSubtitle(conversation, header)
+                        eu.siacs.conversations.ui.RecordChatProfileIdentity(conversation, header, subtitle, 2)
                         if (subtitle != null) {
                             InkRegion {
                                 Text(

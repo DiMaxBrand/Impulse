@@ -33,7 +33,7 @@ internal class RoomDetailsHost {
             ImpulseExpressiveTheme {
                 val current = room
                 ProfileDetailsLayout(current?.name, current?.avatarKey, avatar, onAvatar, onBack,
-                    allowPredictive = !editing) { titleAlpha, nameModifier ->
+                    allowPredictive = !editing) { titleAlpha, nameModifier, _ ->
                     if (current != null) {
                         Column(Modifier.fillMaxWidth()) {
                             RoomDetailsHeading(current.name, current.type, current.connectionStatus, titleAlpha, nameModifier)
