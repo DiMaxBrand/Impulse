@@ -2599,6 +2599,9 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
     var rowAnimationsReady by remember(conversation?.getUuid()) { mutableStateOf(false) }
     var navigationEpoch by remember(conversation?.getUuid()) { mutableIntStateOf(0) }
     val listScrolling by remember(listState) { androidx.compose.runtime.derivedStateOf { listState.isScrollInProgress } }
+    if (rememberLiquidGlassForJump) eu.siacs.conversations.ui.glass.pauseGlassInkWhile {
+        listState.isScrollInProgress
+    }
     LaunchedEffect(jumping, listScrolling, state.requestScrollToUuid.value, navigationEpoch) {
         rowAnimationsReady = false
         if (!jumping && !listScrolling && state.requestScrollToUuid.value == null) {

@@ -45,11 +45,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.math.sign
 
 /*
- * Adaptive luminance glass, done the way the Backdrop demo does it (AdaptiveLuminanceGlassContent):
- * each glass piece records what is behind it into its own [GlassInk.layer] while it draws (see the
- * onDrawBackdrop of LiquidGlassButton / LiquidGlassPanel), and about once a second that layer is
- * shrunk to 5 x 5 pixels and averaged. That one number drives both the glass (brighter or darker)
- * and the text on it (black or white), so the two always agree.
+ * Adaptive glass uses luminance from the content behind each control. The average guides
+ * the glass tint and a small spatial grid lets labels choose contrast independently.
  */
 
 /** DEBUG: the last sampling failure; the readout only shows while something is wrong. */
@@ -64,7 +61,12 @@ internal class RecordRequest {
     @Volatile var due = true
     @Volatile var recorded = 0L
         private set
-    fun take(): Boolean { val d = due; due = false; return d }
+    fun take(): Boolean {
+        if (GlassPerformance.lite || InkSampling.moving > 0) return false
+        val requested = due
+        due = false
+        return requested
+    }
     fun captured() { recorded++ }
 }
 
@@ -157,11 +159,13 @@ fun rememberGlassInk(adaptive: Boolean, grouped: Boolean = false): GlassInk {
         measured = l
         if (lightInk && l > 0.54f) lightInk = false
         else if (!lightInk && l < 0.46f) lightInk = true
-        scope.launch { level.animateTo(l, tween(durationMillis = 300)) }
+        if (kotlin.math.abs(level.targetValue - l) >= 0.02f) {
+            scope.launch { level.animateTo(l, tween(durationMillis = 300)) }
+        }
     }
     LaunchedEffect(layer, enabled, baseLuma, grouped) {
-        // A FluidGlassHost records every visible control into one packed atlas and delivers the
-        // individual tiles through [deliver]. Standalone glass keeps the old local sampler.
+        // FluidGlassHost samples the backdrop once and delivers each control's grid.
+        // Standalone controls keep a local sampler.
         if (grouped) return@LaunchedEffect
         if (!enabled) return@LaunchedEffect
         var lastRead = -1L
@@ -210,7 +214,11 @@ fun rememberGlassInk(adaptive: Boolean, grouped: Boolean = false): GlassInk {
             else if (!lightInk && l < 0.46f) lightInk = true
             // The glass follows quickly (the demo's one second is for a still backdrop; here the list
             // scrolls under the piece); this also paces the loop, about three samples a second.
-            level.animateTo(l, tween(durationMillis = 300))
+            if (kotlin.math.abs(level.targetValue - l) >= 0.02f) {
+                level.animateTo(l, tween(durationMillis = 300))
+            } else {
+                delay(300)
+            }
         }
     }
     return GlassInk(if (enabled) lightInk else themedLightInk, level, layer, measured, enabled, request, deliver, if (enabled) grid else null)
@@ -239,18 +247,19 @@ internal fun lumaGrid(
     width: Int,
     height: Int,
     baseLuma: Float,
+    leftOffset: Int = 0,
 ): Pair<Float, LumaGrid> {
     val cells = FloatArray(GRID_COLS * GRID_ROWS)
     var total = 0f
     for (y in 0 until GRID_ROWS) for (x in 0 until GRID_COLS) {
         val left = x * width / GRID_COLS
-        val right = (x + 1) * width / GRID_COLS
+        val right = ((x + 1) * width / GRID_COLS).coerceAtLeast(left + 1)
         val top = y * height / GRID_ROWS
-        val bottom = (y + 1) * height / GRID_ROWS
+        val bottom = ((y + 1) * height / GRID_ROWS).coerceAtLeast(top + 1)
         var sum = 0f
         var count = 0
         for (py in top until bottom) for (px in left until right) {
-            val c = pixels[(topOffset + py) * stride + px]
+            val c = pixels[(topOffset + py) * stride + leftOffset + px]
             val a = ((c ushr 24) and 0xFF) / 255f
             val luminance = (0.2126f * ((c shr 16) and 0xFF) + 0.7152f * ((c shr 8) and 0xFF) + 0.0722f * (c and 0xFF)) / 255f
             sum += luminance * a + baseLuma * (1f - a)

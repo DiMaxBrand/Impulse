@@ -388,6 +388,9 @@ internal fun ProfileDetailsLayout(
 
         var avatarDragX by remember { mutableFloatStateOf(0f) }
         var draggingAvatar by remember { mutableStateOf(false) }
+        if (glass) eu.siacs.conversations.ui.glass.pauseGlassInkWhile {
+            scroll.isScrollInProgress || draggingAvatar || backActive || opening
+        }
         val avatarStops = listOf(0, metrics.toCircle.toInt(), metrics.toCamera.toInt())
         LaunchedEffect(draggingAvatar) {
             if (!draggingAvatar) {

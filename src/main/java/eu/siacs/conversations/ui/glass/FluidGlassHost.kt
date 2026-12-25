@@ -30,7 +30,6 @@ import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.luminance
@@ -45,6 +44,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
@@ -115,16 +115,10 @@ class FluidElement(val id: Int) {
     var cornerPx = 0f
 }
 
-/**
- * A host-wide, packed capture for adaptive ink.
- *
- * Each active element gets its familiar 96 x 32 source tile, but all tiles are recorded into one
- * GraphicsLayer and read back together. This removes the GPU synchronization point per button,
- * bubble and composer control while retaining exactly the same per-element 24 x 8 luminance grid.
- */
+/** One low-resolution backdrop capture for the controls in this host. */
 internal class FluidInkAtlas(private val layer: GraphicsLayer) {
-    private data class Tile(val element: FluidElement, val request: RecordRequest, val rect: Rect, val row: Int)
-    private data class Batch(val tiles: List<Tile>, val baseLuma: Float)
+    private data class Tile(val element: FluidElement, val request: RecordRequest, val rect: Rect)
+    private data class Batch(val tiles: List<Tile>, val bounds: Rect, val baseLuma: Float)
 
     private val batches = Channel<Batch>(Channel.CONFLATED)
     private var pending = false
@@ -158,33 +152,36 @@ internal class FluidInkAtlas(private val layer: GraphicsLayer) {
     ) {
         revision // keep this state observation in the draw scope
         if (!pending || inFlight) return
+        if (GlassPerformance.lite || InkSampling.moving > 0) {
+            pending = false
+            return
+        }
         val tiles = ArrayList<Tile>()
         for (element in elements) {
             val ink = element.ink ?: continue
             val rect = element.rect
             if (!element.visible || !ink.adaptive || rect.width < 1f || rect.height < 1f) continue
-            if (ink.request.take()) tiles += Tile(element, ink.request, rect, tiles.size)
+            if (ink.request.take()) tiles += Tile(element, ink.request, rect)
         }
         pending = false
         if (tiles.isEmpty()) return
-        val tileWidth = GRID_COLS * 4
-        val tileHeight = GRID_ROWS * 4
+        val bounds = Rect(
+            tiles.minOf { it.rect.left }, tiles.minOf { it.rect.top },
+            tiles.maxOf { it.rect.right }, tiles.maxOf { it.rect.bottom },
+        )
+        val capture = IntSize(
+            (bounds.width / 3f).roundToInt().coerceIn(GRID_COLS, 192),
+            (bounds.height / 3f).roundToInt().coerceIn(GRID_ROWS, 96),
+        )
         with(scope) {
-            layer.record(IntSize(tileWidth, tileHeight * tiles.size)) {
-                for (tile in tiles) {
-                    clipRect(0f, tile.row * tileHeight.toFloat(), tileWidth.toFloat(), (tile.row + 1) * tileHeight.toFloat()) {
-                        translate(0f, tile.row * tileHeight.toFloat()) {
-                            scale(tileWidth / tile.rect.width, tileHeight / tile.rect.height, Offset.Zero) {
-                                translate(originX - tile.rect.left, originY - tile.rect.top) { draw() }
-                            }
-                        }
-                    }
-                    tile.request.captured()
+            layer.record(capture) {
+                scale(capture.width / bounds.width, capture.height / bounds.height, Offset.Zero) {
+                    translate(originX - bounds.left, originY - bounds.top) { draw() }
                 }
             }
         }
-        inFlight = true
-        batches.trySend(Batch(tiles, baseLuma))
+        for (tile in tiles) tile.request.captured()
+        inFlight = batches.trySend(Batch(tiles, bounds, baseLuma)).isSuccess
     }
 
     suspend fun run() {
@@ -203,12 +200,26 @@ internal class FluidInkAtlas(private val layer: GraphicsLayer) {
                             val pixels = IntArray(src.width * src.height)
                             src.getPixels(pixels, 0, src.width, 0, 0, src.width, src.height)
                             batch.tiles.map { tile ->
-                                tile to lumaGrid(pixels, src.width, tile.row * GRID_ROWS * 4, GRID_COLS * 4, GRID_ROWS * 4, batch.baseLuma)
+                                val scaleX = src.width / batch.bounds.width
+                                val scaleY = src.height / batch.bounds.height
+                                val left = ((tile.rect.left - batch.bounds.left) * scaleX).roundToInt()
+                                    .coerceIn(0, src.width - 1)
+                                val top = ((tile.rect.top - batch.bounds.top) * scaleY).roundToInt()
+                                    .coerceIn(0, src.height - 1)
+                                val right = ((tile.rect.right - batch.bounds.left) * scaleX).roundToInt()
+                                    .coerceIn(left + 1, src.width)
+                                val bottom = ((tile.rect.bottom - batch.bounds.top) * scaleY).roundToInt()
+                                    .coerceIn(top + 1, src.height)
+                                tile to lumaGrid(
+                                    pixels, src.width, top, right - left, bottom - top, batch.baseLuma,
+                                    leftOffset = left,
+                                )
                             }
                         }
                     }
                     // We are back on Compose's owning context. Do not apply a tile that belonged to
                     // a recycled/removed item or one which moved before this GPU readback completed.
+                    if (GlassPerformance.lite || InkSampling.moving > 0) return@withLock
                     for ((tile, result) in results) {
                         val current = tile.element.ink
                         if (tile.element.visible && current?.request === tile.request && tile.element.rect == tile.rect) {
