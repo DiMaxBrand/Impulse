@@ -33,7 +33,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -338,21 +337,14 @@ internal fun ProfileHeader(
         kotlin.math.abs(direction.y) * (h / 2f - avatarRadius) + avatarRadius
     val cameraGap = if (metrics.hasCamera) cameraDistance - metrics.camR - avatarExtent else top
     val exitingCutout = metrics.hasCamera && destination != null
-    val mergeReach = with(density) {
-        when {
-            !metrics.hasCamera && glass -> 112.dp
-            !metrics.hasCamera -> 94.dp
-            exitingCutout || glass -> 48.dp
-            else -> 32.dp
-        }.toPx()
-    }
+    val mergeReach = with(density) { (if (exitingCutout || glass) 48.dp else 32.dp).toPx() }
     val proximity = (1f - cameraGap / mergeReach).coerceIn(0f, 1f)
     val join = if (destination != null || dragModifier != null || !metrics.hasCamera) {
         val softness = when {
             exitingCutout -> 48.dp
             metrics.hasCamera -> if (glass) 42.dp else 12.dp
-            glass -> 126.dp
-            else -> 106.dp
+            glass -> 58.dp
+            else -> 42.dp
         }
         with(density) { softness.toPx() } * ease(proximity)
     } else blend
@@ -360,31 +352,6 @@ internal fun ProfileHeader(
     val absorption = cameraAbsorption(p2, cameraGap,
         with(density) { 32.dp.toPx() })
     val blurAmount = cameraBlurAmount(p2, cameraGap, with(density) { 64.dp.toPx() })
-    val edgeStretch = if (metrics.hasCamera) 0f else
-        ease(proximity) * ease((p2 / 0.22f).coerceIn(0f, 1f)) * (1f - travel)
-    val extension = min(h * 0.32f, max(top, 0f)) * edgeStretch
-    val photoShape = if (edgeStretch > 0f) {
-        androidx.compose.foundation.shape.GenericShape { size, _ ->
-            val mid = size.width / 2f
-            val bridgeSpread = (joinRadius / mid.coerceAtLeast(1f)).coerceIn(0f, 1f)
-            val shoulder = mid * (0.64f + 0.26f * bridgeSpread) * edgeStretch
-            val sideY = extension + h * 0.5f
-            val bottom = size.height
-            val topHandle = lerpF(mid * 0.5523f, (mid - shoulder) * 0.55f, edgeStretch)
-            val sideHandle = h * 0.27615f
-            moveTo(mid - shoulder, 0f)
-            lineTo(mid + shoulder, 0f)
-            cubicTo(mid + shoulder + topHandle, 0f,
-                size.width, sideY - sideHandle, size.width, sideY)
-            cubicTo(size.width, sideY + sideHandle, mid * 1.5523f, bottom, mid, bottom)
-            cubicTo(mid * 0.4477f, bottom, 0f, sideY + sideHandle, 0f, sideY)
-            cubicTo(0f, sideY - sideHandle, mid - shoulder - topHandle, 0f, mid - shoulder, 0f)
-            close()
-        }
-    } else RoundedCornerShape(
-        topStart = with(density) { topCorner.toDp() }, topEnd = with(density) { topCorner.toDp() },
-        bottomEnd = with(density) { bottomCorner.toDp() }, bottomStart = with(density) { bottomCorner.toDp() },
-    )
     // A blurred backing is exposed only near the curved join by the sharp layer's mask.
     val photoBlurPx = with(density) { 24.dp.toPx() }
     val photoBlur = remember(photoBlurPx) {
@@ -466,14 +433,13 @@ internal fun ProfileHeader(
 
     Box(
         Modifier
-            // The top-edge bridge uses a rounded field. Keep it behind the custom photo contour.
-            .zIndex(if (edgeStretch > 0f) 1f else 0f)
-            .offset { IntOffset(left.roundToInt(), (top - extension).roundToInt()) }
-            .size(wDp, hDp + with(density) { extension.toDp() })
+            .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
+            .size(wDp, hDp)
             .graphicsLayer {
                 alpha = if (p2 >= 1f && travel == 0f) 0f else 1f
             }
-            .clip(photoShape)
+            .clip(RoundedCornerShape(topStart = with(density) { topCorner.toDp() }, topEnd = with(density) { topCorner.toDp() },
+                bottomEnd = with(density) { bottomCorner.toDp() }, bottomStart = with(density) { bottomCorner.toDp() }))
             .then(
                 if (dragModifier != null) {
                     dragModifier.clickable(enabled = p2raw < 1f, onClick = onClick)
@@ -492,10 +458,7 @@ internal fun ProfileHeader(
         val picture: @Composable () -> Unit = {
             Canvas(Modifier.fillMaxSize()) { drawRect(Color.Black) }
             if (bitmap != null) {
-                Image(
-                    bitmap = bitmap, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1f + 0.08f * edgeStretch },
-                )
+                Image(bitmap = bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             } else {
                 Canvas(Modifier.fillMaxSize()) { drawRect(tint) }
             }
@@ -508,7 +471,7 @@ internal fun ProfileHeader(
                 sharpMask.setFloatUniform("halfSize", size.width / 2f, size.height / 2f)
                 sharpMask.setFloatUniform(
                     "cam", (if (metrics.hasCamera) metrics.camX else cx) - left.roundToInt(),
-                    metrics.camY - (top - extension).roundToInt(),
+                    metrics.camY - top.roundToInt(),
                 )
                 sharpMask.setFloatUniform("amount", blurAmount)
                 RenderEffect.createRuntimeShaderEffect(sharpMask, "content").asComposeRenderEffect()
@@ -518,14 +481,7 @@ internal fun ProfileHeader(
         if (glass && p1 > 0.02f) {
             GlassSurface(tilt, topCorner, bottomCorner, strength = p1 * (1f - absorption.bottomBlack))
         }
-        if (!metrics.hasCamera && edgeStretch > 0f) Canvas(Modifier.fillMaxSize()) {
-            drawRect(Brush.verticalGradient(listOf(
-                mergeColor.copy(alpha = max(edgeStretch, absorption.topBlack)),
-                mergeColor.copy(alpha = edgeStretch * 0.4f),
-                mergeColor.copy(alpha = absorption.bottomBlack),
-            )))
-        }
-        if (metrics.hasCamera && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Canvas(Modifier.fillMaxSize()) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Canvas(Modifier.fillMaxSize()) {
             drawRect(Brush.verticalGradient(
                 0f to mergeColor.copy(alpha = absorption.topBlack),
                 0.35f to mergeColor.copy(alpha = lerpF(absorption.topBlack, absorption.bottomBlack, 0.18f)),
@@ -564,8 +520,7 @@ internal fun ProfileHeader(
             Canvas(Modifier.fillMaxSize()) {
                 val halfNeck = min(w * 0.34f, joinRadius)
                 val shoulder = halfNeck + joinRadius * 0.85f
-                val attachment = ease((1f - cameraGap / (mergeReach * 0.48f)).coerceIn(0f, 1f))
-                val end = ((top + h * 0.23f) * attachment).coerceAtLeast(0f)
+                val end = (top + h * 0.23f).coerceAtLeast(0f)
                 if (end > 0f) drawPath(
                     androidx.compose.ui.graphics.Path().apply {
                         moveTo(cx - shoulder, 0f)
