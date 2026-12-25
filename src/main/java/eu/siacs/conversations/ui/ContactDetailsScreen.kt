@@ -383,7 +383,11 @@ internal fun ProfileDetailsLayout(
         val inCamera = metrics.hasCamera && initial > metrics.toCircle
         val threshold = if (inCamera) 0.15f else 0f
         val avatarProgress = backProgress + (1f - backProgress) * backCommit
-        val release = ((avatarProgress - threshold) / (1f - threshold)).coerceIn(0f, 1f)
+        val afterThreshold = ((avatarProgress - threshold) / (1f - threshold)).coerceIn(0f, 1f)
+        // Ease the emergence while keeping the endpoint and total Back duration fixed.
+        val release = if (inCamera) {
+            afterThreshold - 0.45f * afterThreshold * (1f - afterThreshold) * (1f - afterThreshold)
+        } else afterThreshold
         val form = (release / 0.55f).coerceIn(0f, 1f)
         val easedForm = form * form * (3f - 2f * form)
         val avatarScroll = if (backActive) initial + (metrics.toCircle - initial) * easedForm else s
@@ -417,7 +421,7 @@ internal fun ProfileDetailsLayout(
                         listOf(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f * barProgress), Color.Transparent),
                     )))
                     if (!backActive) {
-                        ProfileHeader(avatarImage, tint, s, pull.value, metrics, glass, tilt, onClick = onAvatar)
+                        ProfileHeader(avatarImage, tint, s, pull.value, metrics, glass, tilt, avatarScrollState = scroll, onClick = onAvatar)
                     }
                 }
             }
