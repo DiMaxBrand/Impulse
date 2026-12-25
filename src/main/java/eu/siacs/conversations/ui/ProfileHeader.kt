@@ -338,14 +338,21 @@ internal fun ProfileHeader(
         kotlin.math.abs(direction.y) * (h / 2f - avatarRadius) + avatarRadius
     val cameraGap = if (metrics.hasCamera) cameraDistance - metrics.camR - avatarExtent else top
     val exitingCutout = metrics.hasCamera && destination != null
-    val mergeReach = with(density) { (if (exitingCutout || glass) 48.dp else 32.dp).toPx() }
+    val mergeReach = with(density) {
+        when {
+            !metrics.hasCamera && glass -> 112.dp
+            !metrics.hasCamera -> 94.dp
+            exitingCutout || glass -> 48.dp
+            else -> 32.dp
+        }.toPx()
+    }
     val proximity = (1f - cameraGap / mergeReach).coerceIn(0f, 1f)
     val join = if (destination != null || dragModifier != null || !metrics.hasCamera) {
         val softness = when {
             exitingCutout -> 48.dp
             metrics.hasCamera -> if (glass) 42.dp else 12.dp
-            glass -> 58.dp
-            else -> 42.dp
+            glass -> 126.dp
+            else -> 106.dp
         }
         with(density) { softness.toPx() } * ease(proximity)
     } else blend
@@ -355,7 +362,7 @@ internal fun ProfileHeader(
     val blurAmount = cameraBlurAmount(p2, cameraGap, with(density) { 64.dp.toPx() })
     val edgeStretch = if (metrics.hasCamera) 0f else
         ease(proximity) * ease((p2 / 0.22f).coerceIn(0f, 1f)) * (1f - travel)
-    val extension = min(h * 0.25f, max(top, 0f)) * edgeStretch
+    val extension = min(h * 0.32f, max(top, 0f)) * edgeStretch
     val photoShape = if (edgeStretch > 0f) {
         androidx.compose.foundation.shape.GenericShape { size, _ ->
             val mid = size.width / 2f
@@ -557,7 +564,8 @@ internal fun ProfileHeader(
             Canvas(Modifier.fillMaxSize()) {
                 val halfNeck = min(w * 0.34f, joinRadius)
                 val shoulder = halfNeck + joinRadius * 0.85f
-                val end = (top + h * 0.23f).coerceAtLeast(0f)
+                val attachment = ease((1f - cameraGap / (mergeReach * 0.48f)).coerceIn(0f, 1f))
+                val end = ((top + h * 0.23f) * attachment).coerceAtLeast(0f)
                 if (end > 0f) drawPath(
                     androidx.compose.ui.graphics.Path().apply {
                         moveTo(cx - shoulder, 0f)
