@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -360,17 +361,17 @@ internal fun ProfileHeader(
             val mid = size.width / 2f
             val bridgeSpread = (joinRadius / mid.coerceAtLeast(1f)).coerceIn(0f, 1f)
             val shoulder = mid * (0.64f + 0.26f * bridgeSpread) * edgeStretch
-            val sideY = extension + h * 0.49f
+            val sideY = extension + h * 0.5f
             val bottom = size.height
+            val topHandle = lerpF(mid * 0.5523f, (mid - shoulder) * 0.55f, edgeStretch)
+            val sideHandle = h * 0.27615f
             moveTo(mid - shoulder, 0f)
             lineTo(mid + shoulder, 0f)
-            val upperControl = lerpF(mid * 1.55f, mid + shoulder * 1.08f, edgeStretch)
-            cubicTo(upperControl, (extension + h * 0.22f) * edgeStretch,
-                size.width, extension + h * 0.22f, size.width, sideY)
-            cubicTo(size.width, bottom - h * 0.19f, mid * 1.56f, bottom, mid, bottom)
-            cubicTo(mid * 0.44f, bottom, 0f, bottom - h * 0.19f, 0f, sideY)
-            cubicTo(0f, extension + h * 0.22f, size.width - upperControl,
-                (extension + h * 0.22f) * edgeStretch, mid - shoulder, 0f)
+            cubicTo(mid + shoulder + topHandle, 0f,
+                size.width, sideY - sideHandle, size.width, sideY)
+            cubicTo(size.width, sideY + sideHandle, mid * 1.5523f, bottom, mid, bottom)
+            cubicTo(mid * 0.4477f, bottom, 0f, sideY + sideHandle, 0f, sideY)
+            cubicTo(0f, sideY - sideHandle, mid - shoulder - topHandle, 0f, mid - shoulder, 0f)
             close()
         }
     } else RoundedCornerShape(
@@ -458,6 +459,8 @@ internal fun ProfileHeader(
 
     Box(
         Modifier
+            // The top-edge bridge uses a rounded field. Keep it behind the custom photo contour.
+            .zIndex(if (edgeStretch > 0f) 1f else 0f)
             .offset { IntOffset(left.roundToInt(), (top - extension).roundToInt()) }
             .size(wDp, hDp + with(density) { extension.toDp() })
             .graphicsLayer {
