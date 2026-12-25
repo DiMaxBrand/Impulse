@@ -2015,4 +2015,9 @@
     <string name="room_leave_channel">Выйти из канала</string>
     <string name="room_leave_confirmation">Вы перестанете получать новые сообщения из этого чата. История переписки сохранится.</string>
     <string name="room_leave_requires_connection">Подключите аккаунт, чтобы Импульс мог отключить автоматический вход.</string>
+    <string name="profile_force_top_edge">Слияние аватара с верхним краем</string>
+    <string name="profile_force_top_edge_summary">Использовать верхний край вместо выреза камеры</string>
+    <string name="profile_top_edge_color">Цвет верхнего края</string>
+    <string name="profile_top_edge_black">Чёрный</string>
+    <string name="profile_top_edge_white">Белый</string>
 </resources>

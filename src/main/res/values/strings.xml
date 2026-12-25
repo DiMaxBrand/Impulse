@@ -1947,4 +1947,9 @@
     <string name="room_leave_channel">Leave channel</string>
     <string name="room_leave_confirmation">You will stop receiving new room messages on this account. Your chat history is kept.</string>
     <string name="room_leave_requires_connection">Connect your account first so Impulse can turn off automatic joining.</string>
+    <string name="profile_force_top_edge">Merge avatar into top edge</string>
+    <string name="profile_force_top_edge_summary">Use the top edge instead of the camera cutout</string>
+    <string name="profile_top_edge_color">Top edge color</string>
+    <string name="profile_top_edge_black">Black</string>
+    <string name="profile_top_edge_white">White</string>
 </resources>

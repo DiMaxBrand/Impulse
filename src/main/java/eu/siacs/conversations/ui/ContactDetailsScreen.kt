@@ -359,7 +359,8 @@ internal fun ProfileDetailsLayout(
         // The name sits right under the picture; when the picture is a circle the name is just below it.
         val toCircle = (bigHeight - (circleTop + circle) - with(density) { 8.dp.toPx() }).coerceAtLeast(with(density) { 90.dp.toPx() })
         // Where the camera is (the hole in the screen); none on a screen without one.
-        val camera = remember(view, width, statusTop) { cameraSpot(view) }
+        val detectedCamera = remember(view, width, statusTop) { cameraSpot(view) }
+        val camera = detectedCamera.takeUnless { AppearanceState.profileForceTopEdge }
         val metrics = HeaderMetrics(
             width = width,
             bigHeight = bigHeight,
@@ -502,11 +503,11 @@ internal fun ProfileDetailsLayout(
         val release = if (inCamera) {
             afterThreshold - 0.45f * afterThreshold * (1f - afterThreshold) * (1f - afterThreshold)
         } else afterThreshold
-        val form = (release / (if (inCamera) 0.43f else 0.55f)).coerceIn(0f, 1f)
+        val form = (release / (if (inCamera) 0.50f else 0.55f)).coerceIn(0f, 1f)
         val easedForm = form * form * (3f - 2f * form)
         val avatarScroll = if (backActive || opening) initial + (metrics.toCircle - initial) * easedForm else s
         // Let the avatar clear the camera before the flight pulls it toward the chat.
-        val flight = if (inCamera) ((release - 0.28f) / 0.72f).coerceIn(0f, 1f) else release
+        val flight = if (inCamera) ((release - 0.36f) / 0.64f).coerceIn(0f, 1f) else release
         val travel = if (backActive || opening) flight * flight * (3f - 2f * flight) else 0f
         val bodyShift = if (backActive && inCamera) {
             (initial - metrics.toCircle).coerceAtMost(with(density) { 84.dp.toPx() }) * easedForm

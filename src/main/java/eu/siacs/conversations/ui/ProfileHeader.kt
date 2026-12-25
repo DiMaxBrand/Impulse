@@ -104,6 +104,7 @@ uniform float2 avR;
 uniform float soft;
 uniform float edgeSoft;
 uniform float topEdge;
+uniform float mergeTone;
 
 float sdBody(float2 p, float2 halfSize) {
     float r = min(halfSize.x, halfSize.y);
@@ -147,7 +148,7 @@ half4 main(float2 p) {
     // union's added neck belongs there, otherwise the photo acquires a black rim.
     float extension = clamp((alpha - photo) / max(1.0 - photo, 0.001), 0.0, 1.0);
     alpha = mix(extension, shade, photo);
-    return half4(0.0, 0.0, 0.0, alpha);
+    return half4(half3(mergeTone * alpha), alpha);
 }
 """
 
@@ -285,6 +286,7 @@ internal fun ProfileHeader(
     onClick: () -> Unit,
 ) {
     val density = LocalDensity.current
+    val mergeColor = if (!metrics.hasCamera && AppearanceState.profileWhiteTopEdge) Color.White else Color.Black
     val p1 = ease(((scroll) / metrics.toCircle).coerceIn(0f, 1f))
     val p2raw = ease(((scroll - metrics.toCircle) / (metrics.toCamera - metrics.toCircle)).coerceIn(0f, 1f))
     // One scroll-driven geometry for both the photo and its black body. A separate spring
@@ -334,11 +336,17 @@ internal fun ProfileHeader(
     val avatarExtent = kotlin.math.abs(direction.x) * (w / 2f - avatarRadius) +
         kotlin.math.abs(direction.y) * (h / 2f - avatarRadius) + avatarRadius
     val cameraGap = if (metrics.hasCamera) cameraDistance - metrics.camR - avatarExtent else top
-    val mergeReach = with(density) { (if (!metrics.hasCamera && glass) 48.dp else 32.dp).toPx() }
+    val exitingCutout = metrics.hasCamera && destination != null
+    val mergeReach = with(density) { (if (exitingCutout || glass) 48.dp else 32.dp).toPx() }
     val proximity = (1f - cameraGap / mergeReach).coerceIn(0f, 1f)
     val join = if (destination != null || dragModifier != null || !metrics.hasCamera) {
-        with(density) { (if (!metrics.hasCamera && glass) 58.dp else if (!metrics.hasCamera) 42.dp else 12.dp).toPx() } *
-            ease(proximity)
+        val softness = when {
+            exitingCutout -> 48.dp
+            metrics.hasCamera -> if (glass) 42.dp else 12.dp
+            glass -> 58.dp
+            else -> 42.dp
+        }
+        with(density) { softness.toPx() } * ease(proximity)
     } else blend
     val joinRadius = join * ease(((1f - p2) / 0.12f).coerceIn(0f, 1f))
     val absorption = cameraAbsorption(p2, cameraGap,
@@ -475,10 +483,10 @@ internal fun ProfileHeader(
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Canvas(Modifier.fillMaxSize()) {
             drawRect(Brush.verticalGradient(
-                0f to Color.Black.copy(alpha = absorption.topBlack),
-                0.35f to Color.Black.copy(alpha = lerpF(absorption.topBlack, absorption.bottomBlack, 0.18f)),
-                0.75f to Color.Black.copy(alpha = lerpF(absorption.topBlack, absorption.bottomBlack, 0.8f)),
-                1f to Color.Black.copy(alpha = absorption.bottomBlack),
+                0f to mergeColor.copy(alpha = absorption.topBlack),
+                0.35f to mergeColor.copy(alpha = lerpF(absorption.topBlack, absorption.bottomBlack, 0.18f)),
+                0.75f to mergeColor.copy(alpha = lerpF(absorption.topBlack, absorption.bottomBlack, 0.8f)),
+                1f to mergeColor.copy(alpha = absorption.bottomBlack),
             ))
         }
     }
@@ -498,6 +506,7 @@ internal fun ProfileHeader(
                 // Identical to the playground: attraction starts only within reach,
                 // broadens at both bodies and narrows naturally at the middle.
                 shader.setFloatUniform("soft", joinRadius)
+                shader.setFloatUniform("mergeTone", mergeColor.red)
                 shader.setFloatUniform("topEdge", if (metrics.hasCamera) 0f else 1f)
                 shader.setFloatUniform("edgeSoft", if (glass && metrics.hasCamera) 18.dp.toPx() * cameraHaloProgress(p2) else 0f)
                 drawRect(
@@ -520,7 +529,7 @@ internal fun ProfileHeader(
                         cubicTo(cx + halfNeck, end, cx + halfNeck, 0f, cx + shoulder, 0f)
                         close()
                     },
-                    Color.Black,
+                    mergeColor,
                 )
             }
         }

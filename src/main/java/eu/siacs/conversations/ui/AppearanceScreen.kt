@@ -62,6 +62,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -145,6 +150,8 @@ internal class AppearanceSettings(private val prefs: SharedPreferences, private 
     val backgroundImage = Str(AppearanceState.CHAT_BACKGROUND_IMAGE, "")
     val animations = Str(AppearanceState.ANIMATION_LEVEL, "full")
     val predictiveBack = Str(PredictiveBackStyle.PREF_KEY, PredictiveBackStyle.DEFAULT.key)
+    val profileForceTopEdge = Bool(AppearanceState.PROFILE_FORCE_TOP_EDGE, false)
+    val profileWhiteTopEdge = Bool(AppearanceState.PROFILE_WHITE_TOP_EDGE, false)
     val interfaceStyle = Str(LiquidGlass.PREF_KEY, InterfaceStyle.MATERIAL.key)
     val haptics = Bool(AppearanceState.HAPTICS, true)
 
@@ -480,6 +487,38 @@ private fun MainPage(
                     stringResource(R.string.predictive_back_style_title),
                     stringResource(PredictiveBackStyle.fromKey(s.predictiveBack.value).title),
                 ) { openPicker = "predictive_back" }
+                val hasTopCutout = WindowInsets.displayCutout.getTop(LocalDensity.current) > 0
+                if (hasTopCutout) {
+                    SwitchRow(
+                        GroupPosition.SINGLE, R.drawable.ic_touch_app_24dp,
+                        stringResource(R.string.profile_force_top_edge),
+                        stringResource(R.string.profile_force_top_edge_summary),
+                        checked = s.profileForceTopEdge.value,
+                        onChange = s.profileForceTopEdge::set,
+                    )
+                }
+                AnimatedVisibility(visible = !hasTopCutout || s.profileForceTopEdge.value) {
+                    ExpressiveGroupRow(GroupPosition.SINGLE) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(
+                                stringResource(R.string.profile_top_edge_color),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                                val labels = listOf(R.string.profile_top_edge_black, R.string.profile_top_edge_white)
+                                labels.forEachIndexed { index, label ->
+                                    val white = index == 1
+                                    SegmentedButton(
+                                        selected = s.profileWhiteTopEdge.value == white,
+                                        onClick = { s.profileWhiteTopEdge.set(white) },
+                                        shape = SegmentedButtonDefaults.itemShape(index, labels.size),
+                                        label = { Text(stringResource(label)) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 // The Glass lab: only while the glass style is on.
                 AnimatedVisibility(
                     visible = LiquidGlass.supported && s.interfaceStyle.value == InterfaceStyle.GLASS.key,

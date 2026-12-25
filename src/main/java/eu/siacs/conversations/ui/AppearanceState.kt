@@ -52,6 +52,8 @@ object AppearanceState {
     const val CHAT_BACKGROUND_DIM = "chat_background_dim"
     const val CHAT_BACKGROUND_IMAGE = "chat_background_image"
     const val ANIMATION_LEVEL = "animation_level"
+    const val PROFILE_FORCE_TOP_EDGE = "profile_force_top_edge"
+    const val PROFILE_WHITE_TOP_EDGE = "profile_white_top_edge"
     const val ALIGN_START = "align_start"
     const val AVATARS_11 = "show_avatars"
     const val AVATARS_ACCOUNTS = "show_avatars_accounts"
@@ -74,6 +76,10 @@ object AppearanceState {
     var backgroundImagePath by mutableStateOf<String?>(null)
         private set
     internal var predictiveBackStyle by mutableStateOf(PredictiveBackStyle.DEFAULT)
+        private set
+    internal var profileForceTopEdge by mutableStateOf(false)
+        private set
+    internal var profileWhiteTopEdge by mutableStateOf(false)
         private set
     var animationLevel by mutableStateOf(AnimationLevel.FULL)
         private set
@@ -147,6 +153,8 @@ object AppearanceState {
         backgroundDim = p.getInt(CHAT_BACKGROUND_DIM, 30).coerceIn(0, 80)
         backgroundImagePath = p.getString(CHAT_BACKGROUND_IMAGE, null)
         predictiveBackStyle = PredictiveBackStyle.fromKey(p.getString(PredictiveBackStyle.PREF_KEY, null))
+        profileForceTopEdge = p.getBoolean(PROFILE_FORCE_TOP_EDGE, false)
+        profileWhiteTopEdge = p.getBoolean(PROFILE_WHITE_TOP_EDGE, false)
         animationLevel = AnimationLevel.fromKey(p.getString(ANIMATION_LEVEL, null))
         val ctx = appContext
         val res = ctx?.resources
