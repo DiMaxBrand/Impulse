@@ -354,11 +354,12 @@ internal fun ProfileHeader(
     val blurAmount = cameraBlurAmount(p2, cameraGap, with(density) { 64.dp.toPx() })
     val edgeStretch = if (metrics.hasCamera) 0f else
         ease(proximity) * ease((p2 / 0.22f).coerceIn(0f, 1f)) * (1f - travel)
-    val extension = min(h * (if (glass) 0.65f else 0.48f), max(top, 0f)) * edgeStretch
+    val extension = min(h * 0.25f, max(top, 0f)) * edgeStretch
     val photoShape = if (edgeStretch > 0f) {
         androidx.compose.foundation.shape.GenericShape { size, _ ->
             val mid = size.width / 2f
-            val shoulder = mid * 0.42f * edgeStretch
+            val bridgeSpread = (joinRadius / mid.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val shoulder = mid * (0.64f + 0.26f * bridgeSpread) * edgeStretch
             val sideY = extension + h * 0.49f
             val bottom = size.height
             moveTo(mid - shoulder, 0f)
@@ -481,7 +482,10 @@ internal fun ProfileHeader(
         val picture: @Composable () -> Unit = {
             Canvas(Modifier.fillMaxSize()) { drawRect(Color.Black) }
             if (bitmap != null) {
-                Image(bitmap = bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                Image(
+                    bitmap = bitmap, contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1f + 0.08f * edgeStretch },
+                )
             } else {
                 Canvas(Modifier.fillMaxSize()) { drawRect(tint) }
             }
