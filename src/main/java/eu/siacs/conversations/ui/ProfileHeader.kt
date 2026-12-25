@@ -352,6 +352,30 @@ internal fun ProfileHeader(
     val absorption = cameraAbsorption(p2, cameraGap,
         with(density) { 32.dp.toPx() })
     val blurAmount = cameraBlurAmount(p2, cameraGap, with(density) { 64.dp.toPx() })
+    val edgeStretch = if (metrics.hasCamera) 0f else
+        ease(proximity) * ease((p2 / 0.22f).coerceIn(0f, 1f)) * (1f - travel)
+    val extension = min(h * (if (glass) 0.65f else 0.48f), max(top, 0f)) * edgeStretch
+    val photoShape = if (edgeStretch > 0f) {
+        androidx.compose.foundation.shape.GenericShape { size, _ ->
+            val mid = size.width / 2f
+            val shoulder = mid * 0.42f * edgeStretch
+            val sideY = extension + h * 0.49f
+            val bottom = size.height
+            moveTo(mid - shoulder, 0f)
+            lineTo(mid + shoulder, 0f)
+            val upperControl = lerpF(mid * 1.55f, mid + shoulder * 1.08f, edgeStretch)
+            cubicTo(upperControl, (extension + h * 0.22f) * edgeStretch,
+                size.width, extension + h * 0.22f, size.width, sideY)
+            cubicTo(size.width, bottom - h * 0.19f, mid * 1.56f, bottom, mid, bottom)
+            cubicTo(mid * 0.44f, bottom, 0f, bottom - h * 0.19f, 0f, sideY)
+            cubicTo(0f, extension + h * 0.22f, size.width - upperControl,
+                (extension + h * 0.22f) * edgeStretch, mid - shoulder, 0f)
+            close()
+        }
+    } else RoundedCornerShape(
+        topStart = with(density) { topCorner.toDp() }, topEnd = with(density) { topCorner.toDp() },
+        bottomEnd = with(density) { bottomCorner.toDp() }, bottomStart = with(density) { bottomCorner.toDp() },
+    )
     // A blurred backing is exposed only near the curved join by the sharp layer's mask.
     val photoBlurPx = with(density) { 24.dp.toPx() }
     val photoBlur = remember(photoBlurPx) {
@@ -433,13 +457,12 @@ internal fun ProfileHeader(
 
     Box(
         Modifier
-            .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
-            .size(wDp, hDp)
+            .offset { IntOffset(left.roundToInt(), (top - extension).roundToInt()) }
+            .size(wDp, hDp + with(density) { extension.toDp() })
             .graphicsLayer {
                 alpha = if (p2 >= 1f && travel == 0f) 0f else 1f
             }
-            .clip(RoundedCornerShape(topStart = with(density) { topCorner.toDp() }, topEnd = with(density) { topCorner.toDp() },
-                bottomEnd = with(density) { bottomCorner.toDp() }, bottomStart = with(density) { bottomCorner.toDp() }))
+            .clip(photoShape)
             .then(
                 if (dragModifier != null) {
                     dragModifier.clickable(enabled = p2raw < 1f, onClick = onClick)
@@ -471,7 +494,7 @@ internal fun ProfileHeader(
                 sharpMask.setFloatUniform("halfSize", size.width / 2f, size.height / 2f)
                 sharpMask.setFloatUniform(
                     "cam", (if (metrics.hasCamera) metrics.camX else cx) - left.roundToInt(),
-                    metrics.camY - top.roundToInt(),
+                    metrics.camY - (top - extension).roundToInt(),
                 )
                 sharpMask.setFloatUniform("amount", blurAmount)
                 RenderEffect.createRuntimeShaderEffect(sharpMask, "content").asComposeRenderEffect()
@@ -481,7 +504,14 @@ internal fun ProfileHeader(
         if (glass && p1 > 0.02f) {
             GlassSurface(tilt, topCorner, bottomCorner, strength = p1 * (1f - absorption.bottomBlack))
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Canvas(Modifier.fillMaxSize()) {
+        if (!metrics.hasCamera && edgeStretch > 0f) Canvas(Modifier.fillMaxSize()) {
+            drawRect(Brush.verticalGradient(listOf(
+                mergeColor.copy(alpha = max(edgeStretch, absorption.topBlack)),
+                mergeColor.copy(alpha = edgeStretch * 0.4f),
+                mergeColor.copy(alpha = absorption.bottomBlack),
+            )))
+        }
+        if (metrics.hasCamera && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Canvas(Modifier.fillMaxSize()) {
             drawRect(Brush.verticalGradient(
                 0f to mergeColor.copy(alpha = absorption.topBlack),
                 0.35f to mergeColor.copy(alpha = lerpF(absorption.topBlack, absorption.bottomBlack, 0.18f)),
