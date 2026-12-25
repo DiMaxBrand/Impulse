@@ -429,46 +429,78 @@ internal fun ProfileDetailsLayout(
         }
 
         var pickupCenter by remember { mutableStateOf(Offset.Zero) }
-        var pickupAmount by remember { mutableFloatStateOf(0f) }
-        val pickupLeft = (metrics.camX - with(density) { 26.dp.toPx() }).roundToInt()
+        var pickupDetached by remember { mutableStateOf(false) }
+        val pickupAmount by androidx.compose.animation.core.animateFloatAsState(
+            if (pickupDetached) 1f else 0f,
+            animationSpec = spring(dampingRatio = 1f, stiffness = 440f),
+            label = "profileAvatarPickup",
+        )
+        val pickupWidth = 80.dp
+        val pickupLeft = (metrics.camX - with(density) { pickupWidth.toPx() } / 2f).roundToInt()
         val pickupTop = maxOf(statusTop, metrics.camY + metrics.camR).roundToInt()
-        val collapsedPickup = Modifier.pointerInput(pickupLeft, pickupTop, metrics.bigHeight, metrics.circleTop) {
+        val collapsedPickup = Modifier.pointerInput(pickupLeft, pickupTop, metrics.bigHeight, metrics.circleTop, metrics.camR) {
             val padOrigin = Offset(pickupLeft.toFloat(), pickupTop.toFloat())
+            val cutoutCenter = Offset(metrics.camX, metrics.camY)
+            val latchDistance = metrics.camR + 22.dp.toPx()
+            val breakawayDistance = latchDistance + 24.dp.toPx()
+            val freeReach = maxOf(metrics.bigHeight / 2f, 136.dp.toPx())
+            val rubberBand = 48.dp.toPx()
+            var previousDistance = Float.POSITIVE_INFINITY
+
+            fun distanceToAnchor(point: Offset): Float =
+                if (metrics.hasCamera) (point - cutoutCenter).getDistance() else point.y.coerceAtLeast(0f)
+
+            fun constrainPull(point: Offset): Offset {
+                val anchor = if (metrics.hasCamera) cutoutCenter else Offset(metrics.camX, 0f)
+                val pull = point - anchor
+                val length = pull.getDistance()
+                val excess = length - freeReach
+                if (excess <= 0f) return point
+                val stretched = freeReach + rubberBand * (excess / (excess + rubberBand))
+                return anchor + pull * (stretched / length)
+            }
+
             detectDragGestures(
                 onDragStart = { position ->
-                    pickupCenter = padOrigin + position
-                    pickupAmount = 1f
+                    val point = padOrigin + position
+                    previousDistance = distanceToAnchor(point)
+                    pickupCenter = constrainPull(point)
+                    pickupDetached = true
                     draggingAvatar = true
                 },
                 onDragEnd = {
-                    val centerX = metrics.width / 2f
-                    val cameraCenter = Offset(if (metrics.hasCamera) metrics.camX else pickupCenter.x, metrics.camY)
-                    val standardCenter = Offset(centerX, metrics.circleTop + metrics.circle / 2f)
-                    val expandedCenter = Offset(centerX, metrics.bigHeight / 2f)
-                    val nearest = listOf(
-                        avatarStops[2] to cameraCenter,
-                        avatarStops[1] to standardCenter,
-                        avatarStops[0] to expandedCenter,
-                    ).minBy { (_, center) -> (pickupCenter - center).getDistanceSquared() }.first
-                    draggingAvatar = false
-                    if (nearest != avatarStops.last()) scope.launch {
-                        scroll.animateScrollTo(
-                            nearest, spring(dampingRatio = 1f, stiffness = 440f),
-                        )
+                    if (pickupDetached) {
+                        val centerX = metrics.width / 2f
+                        val cameraCenter = if (metrics.hasCamera) cutoutCenter else Offset(pickupCenter.x, 0f)
+                        val standardCenter = Offset(centerX, metrics.circleTop + metrics.circle / 2f)
+                        val expandedCenter = Offset(centerX, metrics.bigHeight / 2f)
+                        val nearest = listOf(
+                            avatarStops[2] to cameraCenter,
+                            avatarStops[1] to standardCenter,
+                            avatarStops[0] to expandedCenter,
+                        ).minBy { (_, center) -> (pickupCenter - center).getDistanceSquared() }.first
+                        if (nearest != avatarStops.last()) scope.launch {
+                            scroll.animateScrollTo(nearest, spring(dampingRatio = 1f, stiffness = 440f))
+                        }
                     }
+                    pickupDetached = false
+                    draggingAvatar = false
                 },
-                onDragCancel = { draggingAvatar = false },
+                onDragCancel = {
+                    pickupDetached = false
+                    draggingAvatar = false
+                },
             ) { change, _ ->
                 change.consume()
-                pickupCenter = padOrigin + change.position
-            }
-        }
-        LaunchedEffect(draggingAvatar) {
-            if (!draggingAvatar && pickupAmount > 0f) {
-                animate(
-                    pickupAmount, 0f,
-                    animationSpec = spring(dampingRatio = 1f, stiffness = 440f),
-                ) { value, _ -> pickupAmount = value.coerceIn(0f, 1f) }
+                val point = padOrigin + change.position
+                val distance = distanceToAnchor(point)
+                if (pickupDetached && distance <= latchDistance && distance < previousDistance) {
+                    pickupDetached = false
+                } else if (!pickupDetached && distance >= breakawayDistance) {
+                    pickupDetached = true
+                }
+                if (pickupDetached) pickupCenter = constrainPull(point)
+                previousDistance = distance
             }
         }
 
@@ -577,7 +609,7 @@ internal fun ProfileDetailsLayout(
                         pickupLeft,
                         pickupTop,
                     )
-                }.size(52.dp, 44.dp).then(collapsedPickup),
+                }.size(pickupWidth, 64.dp).then(collapsedPickup),
             )
         }
 
