@@ -427,6 +427,50 @@ internal fun ProfileDetailsLayout(
             }
         }
 
+        var pickupCenter by remember { mutableStateOf(Offset.Zero) }
+        var pickupAmount by remember { mutableFloatStateOf(0f) }
+        val pickupLeft = (metrics.camX - with(density) { 26.dp.toPx() }).roundToInt()
+        val pickupTop = maxOf(statusTop, metrics.camY + metrics.camR).roundToInt()
+        val collapsedPickup = Modifier.pointerInput(pickupLeft, pickupTop, metrics.bigHeight, metrics.circleTop) {
+            val padOrigin = Offset(pickupLeft.toFloat(), pickupTop.toFloat())
+            detectDragGestures(
+                onDragStart = { position ->
+                    pickupCenter = padOrigin + position
+                    pickupAmount = 1f
+                    draggingAvatar = true
+                },
+                onDragEnd = {
+                    val centerX = metrics.width / 2f
+                    val cameraCenter = Offset(if (metrics.hasCamera) metrics.camX else pickupCenter.x, metrics.camY)
+                    val standardCenter = Offset(centerX, metrics.circleTop + metrics.circle / 2f)
+                    val expandedCenter = Offset(centerX, metrics.bigHeight / 2f)
+                    val nearest = listOf(
+                        avatarStops[2] to cameraCenter,
+                        avatarStops[1] to standardCenter,
+                        avatarStops[0] to expandedCenter,
+                    ).minBy { (_, center) -> (pickupCenter - center).getDistanceSquared() }.first
+                    draggingAvatar = false
+                    if (nearest != avatarStops.last()) scope.launch {
+                        scroll.animateScrollTo(
+                            nearest, spring(dampingRatio = 1f, stiffness = 440f),
+                        )
+                    }
+                },
+                onDragCancel = { draggingAvatar = false },
+            ) { change, _ ->
+                change.consume()
+                pickupCenter = padOrigin + change.position
+            }
+        }
+        LaunchedEffect(draggingAvatar) {
+            if (!draggingAvatar && pickupAmount > 0f) {
+                animate(
+                    pickupAmount, 0f,
+                    animationSpec = spring(dampingRatio = 1f, stiffness = 440f),
+                ) { value, _ -> pickupAmount = value.coerceIn(0f, 1f) }
+            }
+        }
+
         // Observe idle without keying the effect on isScrollInProgress. animateScrollTo
         // itself sets that flag, so using it as a key cancels the settle as soon as it starts.
         LaunchedEffect(scroll, metrics.toCircle, metrics.toCamera) {
@@ -508,6 +552,8 @@ internal fun ProfileDetailsLayout(
                             avatarScrollState = scroll,
                             dragModifier = if (glass || !metrics.hasCamera) avatarDrag else null,
                             dragX = avatarDragX,
+                            pickupCenter = pickupCenter,
+                            pickupAmount = pickupAmount,
                             onClick = onAvatar,
                         )
                     }
@@ -527,10 +573,10 @@ internal fun ProfileDetailsLayout(
             Box(
                 Modifier.offset {
                     IntOffset(
-                        (metrics.camX - 26.dp.toPx()).roundToInt(),
-                        maxOf(statusTop, metrics.camY + metrics.camR).roundToInt(),
+                        pickupLeft,
+                        pickupTop,
                     )
-                }.size(52.dp, 44.dp).then(avatarDrag),
+                }.size(52.dp, 44.dp).then(collapsedPickup),
             )
         }
 

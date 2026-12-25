@@ -280,6 +280,8 @@ internal fun ProfileHeader(
     avatarScrollState: ScrollState? = null,
     dragModifier: Modifier? = null,
     dragX: Float = 0f,
+    pickupCenter: Offset = Offset.Zero,
+    pickupAmount: Float = 0f,
     onClick: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -290,7 +292,8 @@ internal fun ProfileHeader(
     val cameraGrip = with(density) { (if (glass) 13.dp else 8.dp).toPx() } * p2raw
     val visibleDragX = kotlin.math.sign(dragX) * (kotlin.math.abs(dragX) - cameraGrip).coerceAtLeast(0f)
     val lateralPull = (kotlin.math.abs(visibleDragX) / with(density) { 112.dp.toPx() }).coerceIn(0f, 1f)
-    val p2 = p2raw * (1f - 0.65f * ease(lateralPull))
+    val pullFromCutout = max(ease(lateralPull), pickupAmount * 0.55f)
+    val p2 = p2raw * (1f - 0.65f * pullFromCutout)
 
     // Big -> circle: the box is drawn together.
     val circleL = (metrics.width - metrics.circle) / 2f
@@ -306,7 +309,12 @@ internal fun ProfileHeader(
     // End inside the actual cutout, not as a second dot underneath it.
     val pose = cameraMergePose(metrics, p2, cx1, cy1, w1, h1).let {
         val stretch = 1f + lateralPull * if (glass) 0.20f else 0.11f
-        it.copy(x = it.x + visibleDragX, width = it.width * stretch, height = it.height / sqrt(stretch))
+        it.copy(
+            x = lerpF(it.x + visibleDragX, pickupCenter.x, pickupAmount),
+            y = lerpF(it.y, pickupCenter.y, pickupAmount),
+            width = it.width * stretch,
+            height = it.height / sqrt(stretch),
+        )
     }
     val cx = destination?.let { lerpF(pose.x, it.center.x, travel) } ?: pose.x
     val cy = destination?.let { lerpF(pose.y, it.center.y, travel) } ?: pose.y
