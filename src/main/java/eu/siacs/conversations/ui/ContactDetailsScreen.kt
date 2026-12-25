@@ -67,11 +67,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import kotlin.math.roundToInt
 import androidx.compose.ui.draw.alpha
@@ -446,25 +449,51 @@ internal fun ProfileDetailsLayout(
             val from = requireNotNull(flightName).translate(-rootOrigin)
             val to = requireNotNull(nameTarget).translate(-rootOrigin)
             val textProgress = backProgress + (1f - backProgress) * backCommit
-            val startSize = if (flightStartsInToolbar) 22f else 28f
-            val size = (startSize + (16f - startSize) * textProgress).sp
             if (returnTicket != null) androidx.compose.runtime.SideEffect {
                 returnTicket.hideIdentity = true
             }
-            Text(
+            val typography = MaterialTheme.typography
+            val sourceStyle = if (flightStartsInToolbar) typography.titleLarge else typography.headlineMedium
+            val destinationStyle = typography.titleMedium
+            val measurer = rememberTextMeasurer()
+            val source = measurer.measure(
                 name,
-                modifier = Modifier.offset {
-                    IntOffset(
-                        (from.left + (to.left - from.left) * textProgress).roundToInt(),
-                        (from.top + (to.top - from.top) * textProgress).roundToInt(),
-                    )
-                }.width(with(density) {
-                    (from.width + (to.width - from.width) * textProgress).coerceAtLeast(1f).toDp()
-                }).clearAndSetSemantics {},
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = size, lineHeight = size * 1.2f),
-                maxLines = if (flightStartsInToolbar || textProgress > 0.5f) 1 else 2,
+                style = sourceStyle,
+                maxLines = if (flightStartsInToolbar) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
+                constraints = Constraints(maxWidth = from.width.roundToInt().coerceAtLeast(1)),
             )
+            val destination = measurer.measure(
+                name,
+                style = destinationStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                constraints = Constraints(maxWidth = to.width.roundToInt().coerceAtLeast(1)),
+            )
+            val color = MaterialTheme.colorScheme.onSurface
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize().clearAndSetSemantics {}) {
+                val p = textProgress.coerceIn(0f, 1f)
+                val origin = Offset(from.left + (to.left - from.left) * p, from.top + (to.top - from.top) * p)
+                val width = from.width + (to.width - from.width) * p
+                val startSize = sourceStyle.fontSize.value
+                val endSize = destinationStyle.fontSize.value
+                val size = startSize + (endSize - startSize) * p
+                val blend = ((p - 0.65f) / 0.30f).coerceIn(0f, 1f)
+                val destinationAlpha = blend * blend * (3f - 2f * blend)
+                // Each endpoint is shaped once. The moving bounds only clip the drawings.
+                clipRect(left = origin.x, right = origin.x + width) {
+                    if (destinationAlpha < 1f) {
+                        scale(size / startSize, pivot = origin) {
+                            drawText(source, color = color, topLeft = origin, alpha = 1f - destinationAlpha)
+                        }
+                    }
+                    if (destinationAlpha > 0f) {
+                        scale(size / endSize, pivot = origin) {
+                            drawText(destination, color = color, topLeft = origin, alpha = destinationAlpha)
+                        }
+                    }
+                }
+            }
         }
     }
 }
