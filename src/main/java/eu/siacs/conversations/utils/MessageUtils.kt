@@ -91,6 +91,44 @@ object MessageUtils {
     }
 
     @JvmStatic
+    fun formatLegacyQuote(text: String): String =
+        QuoteHelper.replaceAltQuoteCharsInText(text).lineSequence().joinToString("\n") { line ->
+            if (line.startsWith(QuoteHelper.QUOTE_CHAR)) ">$line" else "> $line"
+        }
+
+    internal data class LegacyReply(val original: Message, val answer: String)
+
+    internal fun resolveLegacyReply(message: Message, history: List<Message>): LegacyReply? {
+        if (message.repliedTo != null || !message.isTypeText || message.status != Message.STATUS_RECEIVED) return null
+        val body = message.body
+        if (!body.startsWith("> ")) return null
+        val lines = body.lines()
+        val quoteLines = lines.takeWhile { it.startsWith("> ") || it.startsWith(">>") }
+        val quote = quoteLines.joinToString("\n") { line ->
+            if (line.startsWith(">>")) line.drop(1).trimEnd() else line.drop(2).trimEnd()
+        }.trim()
+        val answer = lines.drop(quoteLines.size).joinToString("\n").trimStart()
+        if (quote.isEmpty() || answer.isBlank()) return null
+
+        val replyIndex = history.indexOfLast { it.getUuid() == message.getUuid() }
+        if (replyIndex < 1) return null
+        val excerpt = quote.removeSuffix("…").trimEnd()
+        var match: Message? = null
+        for (index in replyIndex - 1 downTo (replyIndex - 100).coerceAtLeast(0)) {
+            val candidate = history[index]
+            if (!candidate.isTypeText) continue
+            val text = prepareQuote(candidate)
+            val prefix = excerpt.length >= 16 && text.startsWith(excerpt) &&
+                (quote.endsWith("…") || text.getOrNull(excerpt.length)?.isWhitespace() == true)
+            if (text == quote || prefix) {
+                if (match != null) return null
+                match = candidate
+            }
+        }
+        return match?.let { LegacyReply(it, answer) }
+    }
+
+    @JvmStatic
     fun replyPreview(message: Message): String {
         return when (message.type) {
             Message.TYPE_IMAGE -> "📷 Photo"

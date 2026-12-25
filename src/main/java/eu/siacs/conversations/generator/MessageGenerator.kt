@@ -7,6 +7,7 @@ import eu.siacs.conversations.entities.Conversation
 import eu.siacs.conversations.entities.Conversational
 import eu.siacs.conversations.entities.Message
 import eu.siacs.conversations.services.XmppConnectionService
+import eu.siacs.conversations.utils.MessageUtils
 import eu.siacs.conversations.xml.Namespace
 import eu.siacs.conversations.xmpp.Jid
 import im.conversations.android.xmpp.model.correction.Replace
@@ -104,13 +105,13 @@ class MessageGenerator(service: XmppConnectionService) : AbstractGenerator(servi
         val original = findReplyTarget(message.conversation as Conversation, replyId) ?: return null
         // Never expose an encrypted original in an unencrypted stanza.
         if (original.encryption != Message.ENCRYPTION_NONE || original.isFileOrImage) return null
-        val body = original.body.trim()
+        val body = MessageUtils.prepareQuote(original)
         if (body.isEmpty()) return null
         val maxCodePoints = 240
         val excerpt = if (body.codePointCount(0, body.length) > maxCodePoints) {
             body.substring(0, body.offsetByCodePoints(0, maxCodePoints)).trimEnd() + "…"
         } else body
-        return excerpt.lineSequence().joinToString("\n") { "> $it" } + "\n"
+        return MessageUtils.formatLegacyQuote(excerpt) + "\n"
     }
 
     fun generateChat(message: Message): im.conversations.android.xmpp.model.stanza.Message {

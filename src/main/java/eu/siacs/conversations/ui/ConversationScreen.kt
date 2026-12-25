@@ -3287,11 +3287,17 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
     }
 
     // Resolves the message a reply refers to, by stanza id or uuid.
-    val resolveReply: (String) -> Message? =
+    val resolveReply: (Message) -> Pair<Message, String?>? =
         remember(revision) {
-            { id ->
-                state.messages.value.lastOrNull { m ->
-                    id == m.serverMsgId || id == m.getUuid() || id == m.remoteMsgId
+            { reply ->
+                val history = state.messages.value
+                val id = reply.repliedTo
+                if (id != null) {
+                    history.lastOrNull { m -> id == m.serverMsgId || id == m.getUuid() || id == m.remoteMsgId }
+                        ?.let { it to null }
+                } else {
+                    eu.siacs.conversations.utils.MessageUtils.resolveLegacyReply(reply, history)
+                        ?.let { it.original to it.answer }
                 }
             }
         }
@@ -4234,7 +4240,7 @@ private fun MessageRow(
     revision: Int,
     listener: ConversationScreenListener,
     onLongPress: (Message) -> Unit,
-    resolveReply: (String) -> Message?,
+    resolveReply: (Message) -> Pair<Message, String?>?,
     onReplyCardClick: (Message) -> Unit,
     selectionActive: Boolean,
     selected: Boolean,
@@ -5474,7 +5480,7 @@ private fun MessageBubble(
     revision: Int,
     listener: ConversationScreenListener,
     onLongPress: (Message) -> Unit,
-    resolveReply: (String) -> Message?,
+    resolveReply: (Message) -> Pair<Message, String?>?,
     onReplyCardClick: (Message) -> Unit,
 ) {
     val message = item.message
@@ -5598,18 +5604,13 @@ private fun MessageBubble(
                             bottom = if (legacyMessageLayout && message.reactions.isNotEmpty()) 20.dp else 8.dp,
                         )
             ) {
-                val repliedToId = message.getRepliedTo()
-                if (repliedToId != null) {
-                    // Keyed on revision too, not just repliedToId: if the reply's target message
-                    // hasn't been paged in yet (e.g. it's older than the initially-loaded
-                    // window), resolveReply() returns null on the first composition. Without
-                    // revision in the key, that null gets cached forever — the reply card never
-                    // reappears even after the target is later loaded via onLoadMoreMessages().
-                    val original = remember(repliedToId, revision) { resolveReply(repliedToId) }
-                    if (original != null) {
-                        ReplyCard(original = original, onClick = { onReplyCardClick(original) })
-                    }
+                val resolvedReply = remember(message, revision, message.body, message.repliedTo) {
+                    resolveReply(message)
                 }
+                if (resolvedReply != null) {
+                    ReplyCard(original = resolvedReply.first, onClick = { onReplyCardClick(resolvedReply.first) })
+                }
+                val replyBody = resolvedReply?.second
                 if (showMorph) {
                     MorphingMessageText(
                         old = morphFromBody!!,
@@ -5623,7 +5624,8 @@ private fun MessageBubble(
                 } else if (inlineStatus) {
                     TextWithMessageStatus(
                         message, revision, contentColor, { onLongPress(message) },
-                        matchBubbleWidth = repliedToId != null,
+                        matchBubbleWidth = resolvedReply != null,
+                        bodyOverride = replyBody,
                         footer = { Column { MessageFooter(message, outgoing, revision, legacyMessageLayout = legacyMessageLayout) } },
                     )
                 } else {
@@ -5633,6 +5635,7 @@ private fun MessageBubble(
                         contentColor = contentColor,
                         onLongPress = { onLongPress(message) },
                         listener = listener,
+                        bodyOverride = replyBody,
                     )
                 }
                 // The answer of an automatic check that support asked for: when it says a new version
@@ -5797,6 +5800,7 @@ private fun MessageContent(
     contentColor: androidx.compose.ui.graphics.Color,
     onLongPress: () -> Unit,
     listener: ConversationScreenListener,
+    bodyOverride: String? = null,
 ) {
     val context = LocalContext.current
     val activity = context as? XmppActivity
@@ -6094,6 +6098,7 @@ private fun MessageContent(
                 revision = revision,
                 contentColor = contentColor,
                 onLongPress = onLongPress,
+                bodyOverride = bodyOverride,
             )
         }
     }
@@ -8543,6 +8548,7 @@ private fun TextWithMessageStatus(
     contentColor: Color,
     onLongPress: () -> Unit,
     matchBubbleWidth: Boolean,
+    bodyOverride: String? = null,
     footer: @Composable () -> Unit,
 ) {
     // Keep the latest actual text layout without scheduling a second composition/visible jump.
@@ -8551,7 +8557,7 @@ private fun TextWithMessageStatus(
         modifier = if (matchBubbleWidth) Modifier.fillMaxWidth() else Modifier,
         content = {
             LinkifiedMessageText(message, revision, contentColor, onLongPress,
-                onTextLayout = { textLayout.value = it })
+                onTextLayout = { textLayout.value = it }, bodyOverride = bodyOverride)
             Box { footer() }
         },
     ) { measurables, constraints ->
@@ -8586,6 +8592,7 @@ internal fun LinkifiedMessageText(
     // Words to mark as search hits (message search results); null in a normal chat.
     highlightTerms: List<String>? = null,
     onTextLayout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {},
+    bodyOverride: String? = null,
 ) {
     val hitBg = MaterialTheme.colorScheme.primaryFixedDim
     val hitFg = MaterialTheme.colorScheme.onPrimaryFixed
@@ -8594,9 +8601,9 @@ internal fun LinkifiedMessageText(
     val xmppFg = MaterialTheme.colorScheme.onTertiaryContainer
     val context = LocalContext.current
     val msgKey = message.getUuid() ?: System.identityHashCode(message)
-    val displayedBody = NewsMessageText.display(context, message)
+    val displayedBody = bodyOverride ?: NewsMessageText.display(context, message)
     val annotated = remember(msgKey, revision, displayedBody, contentColor.value, linkColor.value, xmppBg.value, xmppFg.value, highlightTerms) {
-        buildAnnotatedBody(context, message, contentColor, linkColor, xmppBg, xmppFg, highlightTerms, hitBg, hitFg)
+        buildAnnotatedBody(context, message, contentColor, linkColor, xmppBg, xmppFg, highlightTerms, hitBg, hitFg, bodyOverride)
     }
     androidx.compose.foundation.text.BasicText(
         text = annotated,
@@ -8621,8 +8628,9 @@ private fun buildAnnotatedBody(
     highlightTerms: List<String>? = null,
     hitBg: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
     hitFg: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
+    bodyOverride: String? = null,
 ): androidx.compose.ui.text.AnnotatedString {
-    val rawBody = NewsMessageText.display(context, message).trim()
+    val rawBody = (bodyOverride ?: NewsMessageText.display(context, message)).trim()
     return try {
         val body = android.text.SpannableStringBuilder()
         val displayName = eu.siacs.conversations.utils.UIHelper.getMessageDisplayName(message)
