@@ -57,7 +57,7 @@ internal fun LauncherIconChooser(onPreview: (Int?) -> Unit) {
         Text(stringResource(R.string.launcher_icon_hint), style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(false, true).forEach { isImpulse ->
+            listOf(true, false).forEach { isImpulse ->
                 val title = if (isImpulse) R.string.launcher_icon_impulse else R.string.launcher_icon_conversations
                 val icon = if (isImpulse) R.drawable.impulse_icon_art else R.drawable.conversations_icon_art
                 val logo = if (isImpulse) R.drawable.impulse_round_logo else R.drawable.main_logo

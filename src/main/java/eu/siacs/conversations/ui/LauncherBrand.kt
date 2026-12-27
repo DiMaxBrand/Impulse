@@ -9,7 +9,9 @@ import android.os.Build
 object LauncherBrand {
     fun migrateToImpulse(context: Context) {
         val prefs = context.getSharedPreferences("launcher_brand_migrations", Context.MODE_PRIVATE)
-        if (prefs.getBoolean("impulse_116", false)) return
+        val explicitlyChosen = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+            .getBoolean("launcher_icon_explicit", false)
+        if (prefs.getBoolean("impulse_116", false) || explicitlyChosen) return
         val manager = context.packageManager
         val old = ComponentName(context, "eu.siacs.conversations.ui.ConversationActivity")
         val new = ComponentName(context, "eu.siacs.conversations.ui.ImpulseLauncherIcon")
@@ -28,5 +30,5 @@ object LauncherBrand {
     @JvmStatic
     fun isImpulse(context: Context): Boolean = context.packageManager.getComponentEnabledSetting(
         ComponentName(context, "eu.siacs.conversations.ui.ImpulseLauncherIcon")
-    ) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+    ) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED
 }
