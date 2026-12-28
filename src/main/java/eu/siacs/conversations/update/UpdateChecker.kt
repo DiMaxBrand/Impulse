@@ -15,7 +15,13 @@ class UpdateChecker(private val client: OkHttpClient) {
         // failure as UpToDate would tell the user they're current when the check never actually
         // ran; CheckFailed keeps "we don't know" distinct from "confirmed you're current."
         var failure: CheckResult = CheckResult.CheckFailed
-        val releases = fetchReleases { failure = it } ?: return failure
+        val releases = mutableListOf<JSONObject>()
+        var page = 1
+        do {
+            val batch = fetchReleases(page) { failure = it } ?: return failure
+            releases.addAll(batch.releases)
+            page++
+        } while (batch.hasNext)
         val current = parseVersion(stripBuildMeta(BuildConfig.VERSION_NAME)) ?: return CheckResult.CheckFailed
         // The notes of every release on this channel, whatever it compares to the installed
         // version -- bug-report matching reads these after ANY outcome (an update available, up
@@ -105,7 +111,7 @@ class UpdateChecker(private val client: OkHttpClient) {
      * it compares to the installed version. Powers the developer-options manual version picker,
      * which deliberately bypasses the checkForUpdate() upgrade-only restriction. */
     fun listReleases(): List<UpdateInfo> {
-        val releases = fetchReleases() ?: return emptyList()
+        val releases = fetchReleases(1, pageSize = 50)?.releases ?: return emptyList()
         return releases
             .mapNotNull { release ->
                 val tag = release.optString("tag_name")
@@ -133,9 +139,15 @@ class UpdateChecker(private val client: OkHttpClient) {
             }
     }
 
-    private fun fetchReleases(onRateLimit: (CheckResult.RateLimited) -> Unit = {}): List<JSONObject>? {
+    private data class ReleasePage(val releases: List<JSONObject>, val hasNext: Boolean)
+
+    private fun fetchReleases(
+        page: Int,
+        pageSize: Int = 100,
+        onRateLimit: (CheckResult.RateLimited) -> Unit = {},
+    ): ReleasePage? {
         val request = Request.Builder()
-            .url("https://api.github.com/repos/DiMaxBrand/Impulse/releases?per_page=50")
+            .url("https://api.github.com/repos/DiMaxBrand/Impulse/releases?per_page=$pageSize&page=$page")
             .header("Accept", "application/vnd.github+json")
             .build()
         return try {
@@ -165,7 +177,10 @@ class UpdateChecker(private val client: OkHttpClient) {
                 }
                 val body = response.body?.string() ?: return null
                 val array = JSONArray(body)
-                (0 until array.length()).map { array.getJSONObject(it) }
+                ReleasePage(
+                    (0 until array.length()).map { array.getJSONObject(it) },
+                    response.header("Link")?.contains("rel=\"next\"") == true,
+                )
             }
         } catch (_: Exception) {
             null

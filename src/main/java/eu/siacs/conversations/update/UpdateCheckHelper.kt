@@ -175,21 +175,22 @@ object UpdateCheckHelper {
         if (checkedChannel != prefs.selectedChannel || checkedTarget != prefs.transitionTarget) return
         val info = result.info
 
+        // Finish the existing download under its original metadata before replacing it.
+        val activeId = prefs.activeDownloadId
+        if (activeId != -1L) {
+            awaitDownload(context, prefs, activeId)
+            if (prefs.activeDownloadId != -1L) return
+            if (checkedChannel != prefs.selectedChannel || checkedTarget != prefs.transitionTarget) return
+        }
+
+        if (info.versionName == prefs.downloadedVersion && prefs.downloadedApkExists()) return
+        if (prefs.activeDownloadId != -1L) return
         prefs.pendingUpdateVersion = info.versionName
         prefs.pendingUpdateUrl = info.downloadUrl
         prefs.pendingReleaseNotes = info.releaseNotes
         prefs.pendingReleaseTitle = info.releaseTitle
 
         when {
-            info.versionName == prefs.downloadedVersion && prefs.downloadedApkExists() -> {
-                // Already downloaded in full — sheet will show READY via initState(), nothing to do.
-            }
-            prefs.activeDownloadId != -1L -> {
-                // A download from an earlier check is still in flight — wait for it instead of
-                // wiping and restarting, which is what caused the redownload/renotify loop this
-                // guards against.
-                awaitDownload(context, prefs, prefs.activeDownloadId)
-            }
             UpdateDownloader.isWifiConnected(context) -> {
                 prefs.pendingNoWifi = false
                 val id = UpdateDownloader.startDownload(context, info)
@@ -208,19 +209,21 @@ object UpdateCheckHelper {
     // (downloadedVersion == info.versionName && downloadedApkExists()) would keep failing and
     // wipe + restart the same download indefinitely.
     private fun awaitDownload(context: Context, prefs: UpdatePreferences, downloadId: Long) {
+        val version = prefs.pendingUpdateVersion ?: return
         val deadline = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(5)
         while (System.currentTimeMillis() < deadline) {
-            if (prefs.activeDownloadId != downloadId) return
+            if (prefs.activeDownloadId != downloadId || prefs.pendingUpdateVersion != version) return
             when (val progress = UpdateDownloader.queryProgress(context, downloadId)) {
                 is UpdateDownloader.DownloadProgress.Complete -> {
-                    prefs.downloadedVersion = prefs.pendingUpdateVersion
+                    if (prefs.activeDownloadId != downloadId || prefs.pendingUpdateVersion != version) return
+                    prefs.downloadedVersion = version
                     prefs.downloadedApkPath = progress.localUri
                     prefs.activeDownloadId = -1L
                     prefs.clearPending()
                     return
                 }
                 is UpdateDownloader.DownloadProgress.Failed -> {
-                    prefs.activeDownloadId = -1L
+                    if (prefs.activeDownloadId == downloadId) prefs.activeDownloadId = -1L
                     return
                 }
                 else -> Unit
