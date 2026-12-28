@@ -370,6 +370,9 @@ private fun ComposerRow(
             push = { push },
             onLayoutInfo = onLayoutInfo,
         )
+        if (isRecording) {
+            eu.siacs.conversations.ui.RoundVideoEntry(state, !state.recordingDiscarding.value, listener::onOpenRoundVideo)
+        }
         PauseBubble(
             backdrop = backdrop,
             rec = rec,

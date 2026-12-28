@@ -61,6 +61,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     private var historyLoad: kotlinx.coroutines.Job? = null
     private var historyGeneration = 0
     private var pendingTrustAction: (() -> Unit)? = null
+    private var pendingTrustCancellation: (() -> Unit)? = null
     private var lastComposedText = ""
     private var typingPauseJob: kotlinx.coroutines.Job? = null
     private var mediaRecorder: MediaRecorder? = null
@@ -254,11 +255,11 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
 
     private val trustKeysLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == AppCompatActivity.RESULT_OK) {
-                val action = pendingTrustAction
-                pendingTrustAction = null
-                action?.invoke()
-            }
+            val action = pendingTrustAction
+            val cancel = pendingTrustCancellation
+            pendingTrustAction = null
+            pendingTrustCancellation = null
+            if (result.resultCode == AppCompatActivity.RESULT_OK) action?.invoke() else cancel?.invoke()
         }
 
     private val audioCallPermissionLauncher =
@@ -1020,6 +1021,34 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
+    override fun onOpenRoundVideo() {
+        if (sendingVoiceDraft || state.recordingDiscarding.value) return
+        pauseActiveRecording()
+        stopRecordingPreview()
+        state.roundVideoOpen.value = true
+    }
+
+    override fun onSendRoundVideo(file: java.io.File) {
+        val target = conversation ?: run { file.delete(); return }
+        val context = context ?: run { file.delete(); return }
+        if (target.nextEncryption == Message.ENCRYPTION_AXOLOTL &&
+            trustKeysIfNeeded(target, onCancel = { file.delete() }) {
+                if (conversation === target) onSendRoundVideo(file) else file.delete()
+            }
+        ) return
+        val attachment = Attachment.of(context, Uri.fromFile(file), Attachment.Type.FILE)
+            .firstOrNull() ?: run { file.delete(); return }
+        state.recordingDiscarding.value = true
+        commitAttachments(listOf(attachment), onVoicePrepared = { success ->
+            file.delete()
+            state.recordingDiscarding.value = false
+            if (success && conversation === target) {
+                clearRecordingDraft()
+                state.recordingState.value = RecordingUiState.Idle
+            }
+        })
+    }
+
     override fun onPauseRecording() {
         if (state.recordingDiscarding.value || sendingVoiceDraft) return
         val recording = state.recordingState.value as? RecordingUiState.Active ?: return
@@ -1502,11 +1531,17 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     }
 
     /** Returns true when the OMEMO trust screen had to be opened first. */
-    private fun trustKeysIfNeeded(conversation: Conversation, action: () -> Unit): Boolean {
+    private fun trustKeysIfNeeded(
+        conversation: Conversation,
+        onCancel: (() -> Unit)? = null,
+        action: () -> Unit,
+    ): Boolean {
         val axolotlService = conversation.getAccount().axolotlService
         val targets = axolotlService.getCryptoTargets(conversation)
         return if (eu.siacs.conversations.worker.ScheduledReminderWorker.needsKeyTrust(conversation)) {
             axolotlService.createSessionsIfNeeded(conversation)
+            pendingTrustCancellation?.invoke()
+            pendingTrustCancellation = onCancel
             pendingTrustAction = action
             val intent = Intent(requireActivity(), TrustKeysActivity::class.java)
             intent.putExtra("contacts", targets.map { it.toString() }.toTypedArray())

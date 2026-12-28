@@ -2020,4 +2020,9 @@
     <string name="profile_top_edge_color">Цвет верхнего края</string>
     <string name="profile_top_edge_black">Чёрный</string>
     <string name="profile_top_edge_white">Белый</string>
+    <string name="round_video">Видеокружок</string>
+    <string name="round_video_record">Записать</string>
+    <string name="round_video_stop">Остановить</string>
+    <string name="round_video_error">Не удалось записать видео</string>
+    <string name="round_video_play">Воспроизвести</string>
 </resources>

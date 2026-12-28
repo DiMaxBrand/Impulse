@@ -215,6 +215,7 @@ internal enum class ReactionHelpAction { DISMISS, SCROLL }
 
 /** Observable state for the Compose conversation screen. */
 class ConversationScreenState {
+    val roundVideoOpen = mutableStateOf(false)
     internal val sendLaunches = SendLaunchState()
     // Bound only for the lifetime of the AndroidView in ComposerTextField.
     internal var composerEditor: EditText? = null
@@ -411,6 +412,8 @@ interface ConversationScreenListener {
 
     fun onStartRecording()
 
+    fun onOpenRoundVideo() {}
+    fun onSendRoundVideo(file: java.io.File) { file.delete() }
     fun onPauseRecording()
     fun onPreviewRecording() {}
     fun onSetReplyStatus(code: String, clearOnSend: Boolean) {}
@@ -750,14 +753,14 @@ private fun buildChatItems(
         // Collect a run of consecutive, groupable, media-only messages so they can render as one
         // grid tile — but never merge across the new-messages boundary, so the pill always lands
         // between two items rather than mid-group.
-        if (isMediaCell(message)) {
+        if (isMediaCell(message) && !message.isRoundVideo()) {
             val run = ArrayList<Message>()
             run.add(message)
             var j = i + 1
             while (j < messages.size) {
                 val candidate = messages[j]
                 if (candidate.getUuid() == newMessagesBoundaryUuid) break
-                if (isMediaCell(candidate) && groupable(run.last(), candidate)) {
+                if (isMediaCell(candidate) && !candidate.isRoundVideo() && groupable(run.last(), candidate)) {
                     run.add(candidate)
                     j++
                 } else {
@@ -799,6 +802,7 @@ private fun buildChatItems(
     return chronological.asReversed()
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun ConversationScreen(state: ConversationScreenState, listener: ConversationScreenListener) {
     val conversation = state.conversation.value
@@ -964,22 +968,24 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
         },
         topBar = {
             if (!glass) {
-                ConversationTopBar(
-                    conversation = conversation,
-                    revision = state.revision.intValue,
-                    listener = listener,
-                    selectedCount = selectedUuids.size,
-                    copyEnabled = selectionCopyEnabled,
-                    onExitSelection = { selectedUuids.clear() },
-                    onForwardSelected = forwardSelected,
-                    onCopySelected = copySelected,
-                    onDeleteSelected = deleteSelected,
-                    identityAlpha = identityAlpha,
-                    statusAlpha = statusAlpha,
-                    onAvatarBounds = ChatNavigationMotion::updateTargetAvatar,
-                    onNameBounds = ChatNavigationMotion::updateTargetName,
-                    onStatusBounds = ChatNavigationMotion::updateTargetStatus,
-                )
+                Box(roundVideoBackdrop(state.roundVideoOpen.value)) {
+                    ConversationTopBar(
+                        conversation = conversation,
+                        revision = state.revision.intValue,
+                        listener = listener,
+                        selectedCount = selectedUuids.size,
+                        copyEnabled = selectionCopyEnabled,
+                        onExitSelection = { selectedUuids.clear() },
+                        onForwardSelected = forwardSelected,
+                        onCopySelected = copySelected,
+                        onDeleteSelected = deleteSelected,
+                        identityAlpha = identityAlpha,
+                        statusAlpha = statusAlpha,
+                        onAvatarBounds = ChatNavigationMotion::updateTargetAvatar,
+                        onNameBounds = ChatNavigationMotion::updateTargetName,
+                        onStatusBounds = ChatNavigationMotion::updateTargetStatus,
+                    )
+                }
             }
         },
         containerColor = MaterialTheme.colorScheme.surface,
@@ -1188,7 +1194,7 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                 onToggleSelected = { uuid ->
                     if (!selectedUuids.remove(uuid)) selectedUuids.add(uuid)
                 },
-                modifier = listModifier,
+                modifier = listModifier.then(roundVideoBackdrop(state.roundVideoOpen.value)),
                 bottomInset = bottomInset,
                 topInset = topInset,
             )
@@ -1212,7 +1218,7 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
             // The messages run up under the status bar, blurred there.
             eu.siacs.conversations.ui.glass.GlassStatusBarBlur(glassBackdrop, Modifier.align(Alignment.TopCenter))
             eu.siacs.conversations.ui.glass.GlassNavigationBarBlur(glassBackdrop, Modifier.align(Alignment.BottomCenter))
-            val topModifier = Modifier.align(Alignment.TopCenter).onSizeChanged { glassTopHeightPx = it.height }
+            val topModifier = Modifier.align(Alignment.TopCenter).then(roundVideoBackdrop(state.roundVideoOpen.value)).onSizeChanged { glassTopHeightPx = it.height }
                 .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
             val topContent: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
                 LiquidTopBar(
@@ -1243,14 +1249,16 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
             } else {
                 Column(topModifier) { topContent() }
             }
-            LiquidInputBar(
-                state = state,
-                listener = listener,
-                backdrop = glassStack,
-                onBarHeight = { glassBarHeightPx = it },
-                merging = mergingGlass,
-                modifier = Modifier.layerBackdrop(replyStatusUnderlay),
-            )
+            androidx.compose.runtime.CompositionLocalProvider(LocalRoundVideoTransition provides this@SharedTransitionLayout) {
+                LiquidInputBar(
+                    state = state,
+                    listener = listener,
+                    backdrop = glassStack,
+                    onBarHeight = { glassBarHeightPx = it },
+                    merging = mergingGlass,
+                    modifier = Modifier.layerBackdrop(replyStatusUnderlay),
+                )
+            }
             // The three dots grow into this menu; drawn over the whole screen area.
             LiquidChatMenuOverlay(topMenu, glassStack, conversation, state.revision.intValue, listener, fluid = barHost)
         } else {
@@ -1259,7 +1267,9 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     messageList(Modifier.fillMaxSize(), 0.dp, 0.dp)
                 }
-                InputBar(state = state, listener = listener)
+                androidx.compose.runtime.CompositionLocalProvider(LocalRoundVideoTransition provides this@SharedTransitionLayout) {
+                    InputBar(state = state, listener = listener)
+                }
             }
         }
         if (scrimAlpha > 0f) {
@@ -1297,6 +1307,9 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                     resizeMode = androidx.compose.animation.SharedTransitionScope.ResizeMode.RemeasureToBounds,
                 ),
             )
+        }
+        androidx.compose.runtime.CompositionLocalProvider(LocalRoundVideoTransition provides this@SharedTransitionLayout) {
+            RoundVideoOverlay(state, listener)
         }
         // The Material layout's attach card, grown out of the paperclip.
         if (!glass) {
@@ -6449,6 +6462,11 @@ private fun MediaThumbnailBubble(
         }
     } else null
 
+    val round = message.isRoundVideo()
+    val roundFile = if (round && !uploading) remember(uuid, fileBackend) {
+        runCatching { fileBackend?.getFile(message)?.takeIf { it.isFile } }.getOrNull()
+    } else null
+    var playingRound by remember(uuid) { mutableStateOf(false) }
     val rawRatio = aspectRatio.coerceAtLeast(0.01f)
     val cropScale = if (message.mimeType == "application/pdf") 1f else maxOf(1f, 0.75f / rawRatio)
     val sizePx = with(LocalDensity.current) { (280.dp.toPx() * cropScale).toInt().coerceAtMost(2048) }
@@ -6492,18 +6510,24 @@ private fun MediaThumbnailBubble(
 
     Box(
         modifier = Modifier
-            .then(if (message.mimeType == "application/pdf") Modifier.widthIn(max = 280.dp).heightIn(max = 310.dp)
-                else Modifier.fillMaxWidth())
-            .aspectRatio(aspectRatio.coerceIn(if (message.mimeType == "application/pdf") 0.25f else 0.75f, 4f))
-            .clip(RoundedCornerShape(12.dp))
+            .then(when {
+                round -> Modifier.widthIn(max = 224.dp).fillMaxWidth().aspectRatio(1f)
+                message.mimeType == "application/pdf" -> Modifier.widthIn(max = 280.dp).heightIn(max = 310.dp).aspectRatio(aspectRatio.coerceIn(0.25f, 4f))
+                else -> Modifier.fillMaxWidth().aspectRatio(aspectRatio.coerceIn(0.75f, 4f))
+            })
+            .clip(if (round) CircleShape else RoundedCornerShape(12.dp))
             .let { base ->
                 if (onOpen != null) {
-                    base.combinedClickable(onClick = onOpen, onLongClick = onLongPress ?: {})
+                    base.combinedClickable(onClick = {
+                        if (roundFile != null) playingRound = !playingRound else onOpen()
+                    }, onLongClick = onLongPress ?: {})
                 } else base
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (videoFile != null) {
+        if (playingRound && roundFile != null) {
+            RoundVideoPlayback(roundFile, true, onStop = { playingRound = false })
+        } else if (videoFile != null) {
             AndroidView(
                 factory = { ctx ->
                     TextureView(ctx).apply {
@@ -6592,7 +6616,7 @@ private fun MediaThumbnailBubble(
         // Play affordance for a finished video — its own beat, delayed to land only once the
         // scrim above has fully cleared, never blended with it.
         AnimatedVisibility(
-            visible = !uploading && isVideo,
+            visible = !uploading && isVideo && !playingRound,
             enter = fadeIn(tween(220, delayMillis = 260)) +
                 scaleIn(
                     initialScale = 0.4f,
@@ -8845,6 +8869,7 @@ private fun RecordingBar(state: ConversationScreenState, recording: RecordingUiS
                 tint = MaterialTheme.colorScheme.error)
         }
         RecordingTimeline(state, recording, listener, Modifier.weight(1f).padding(horizontal = 4.dp))
+        RoundVideoEntry(state, available, listener::onOpenRoundVideo)
         IconButton(onClick = listener::onPauseRecording, enabled = available) {
             Icon(painterResource(if (recording.paused) R.drawable.ic_mic_24dp else R.drawable.ic_pause_24dp),
                 stringResource(if (recording.paused) R.string.recording_resume else R.string.recording_pause))
@@ -9511,3 +9536,6 @@ private fun vcardOf(message: Message, activity: XmppActivity?): SharedContact? {
         }
     }
 }
+
+private fun roundVideoBackdrop(open: Boolean): Modifier =
+    if (open && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(16.dp) else Modifier

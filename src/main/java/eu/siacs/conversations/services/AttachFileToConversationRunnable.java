@@ -54,6 +54,10 @@ public class AttachFileToConversationRunnable implements Runnable, TranscoderLis
         this.originalFileSize = FileBackend.getFileSize(mXmppConnectionService, uri);
         this.isVideoMessage =
                 (mimeType != null && mimeType.startsWith("video/"))
+                        && !FileBackend.getFile(uri)
+                                .transform(file -> file.getParentFile().equals(xmppConnectionService.getCacheDir())
+                                        && file.getName().matches("impulse-circle-[0-9a-f-]{36}\\.mp4"))
+                                .or(false)
                         && originalFileSize > autoAcceptFileSize
                         && appSettings.isCompressVideo();
     }

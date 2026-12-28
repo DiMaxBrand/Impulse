@@ -28,8 +28,8 @@ spotless {
 }
 
 // ---- Release version — edit here ----
-val baseVersionCode = 43005
-val appVersion = "1.16.2+2.20.0"
+val baseVersionCode = 43006
+val appVersion = "1.17.0-alpha.1+2.20.0"
 
 base {
     archivesName.set("Impulse")
@@ -175,6 +175,11 @@ androidComponents {
 }
 
 dependencies {
+    implementation("androidx.camera:camera-camera2:1.5.3")
+    implementation("androidx.camera:camera-lifecycle:1.5.3")
+    implementation("androidx.camera:camera-video:1.5.3")
+    implementation("androidx.camera:camera-view:1.5.3")
+
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 
     val composeBom = platform("androidx.compose:compose-bom:2026.05.01")

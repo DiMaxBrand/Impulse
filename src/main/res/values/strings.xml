@@ -1952,4 +1952,9 @@
     <string name="profile_top_edge_color">Top edge color</string>
     <string name="profile_top_edge_black">Black</string>
     <string name="profile_top_edge_white">White</string>
+    <string name="round_video">Round video</string>
+    <string name="round_video_record">Record</string>
+    <string name="round_video_stop">Stop</string>
+    <string name="round_video_error">Could not record video</string>
+    <string name="round_video_play">Play</string>
 </resources>
