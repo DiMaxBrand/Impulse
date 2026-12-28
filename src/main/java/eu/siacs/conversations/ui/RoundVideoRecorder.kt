@@ -21,12 +21,14 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -49,6 +51,7 @@ import eu.siacs.conversations.entities.Message
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -64,6 +67,34 @@ private fun isRoundVideoFilename(name: String?) =
 @OptIn(ExperimentalSharedTransitionApi::class)
 internal val LocalRoundVideoTransition = staticCompositionLocalOf<SharedTransitionScope?> { null }
 
+internal class RoundVideoControls {
+    var elapsed by mutableLongStateOf(0L)
+    var levels by mutableStateOf(emptyList<Float>())
+    var paused by mutableStateOf(false)
+    var canToggle by mutableStateOf(false)
+    var canSend by mutableStateOf(false)
+    var canPreview by mutableStateOf(false)
+    var playing by mutableStateOf(false)
+    var previewProgress by mutableFloatStateOf(0f)
+    var bounds by mutableStateOf(Rect.Zero)
+    var onDiscard: () -> Unit = {}
+    var onVoice: () -> Unit = {}
+    var onToggle: () -> Unit = {}
+    var onSend: () -> Unit = {}
+    var onPreview: () -> Unit = {}
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+internal fun Modifier.roundVideoComposer(state: ConversationScreenState): Modifier {
+    val scope = LocalRoundVideoTransition.current ?: return this
+    return with(scope) {
+        this@roundVideoComposer.onGloballyPositioned {
+            state.roundVideoControls.bounds = it.boundsInWindow()
+        }.renderInSharedTransitionScopeOverlay(2f) { state.roundVideoOpen.value }
+    }
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun RoundVideoEntry(state: ConversationScreenState, available: Boolean, onOpen: () -> Unit) {
@@ -78,6 +109,16 @@ internal fun RoundVideoEntry(state: ConversationScreenState, available: Boolean,
             }
             IconButton(onClick = onOpen, enabled = available, modifier = bounds) {
                 Icon(painterResource(R.drawable.ic_videocam_24dp), stringResource(R.string.round_video))
+            }
+        }
+        AnimatedVisibility(
+            visible = state.roundVideoOpen.value,
+            enter = scaleIn(initialScale = 0.35f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 530f)) +
+                fadeIn(tween(110)),
+            exit = scaleOut(targetScale = 0.35f, animationSpec = tween(130)) + fadeOut(tween(100)),
+        ) {
+            IconButton(onClick = { state.roundVideoControls.onVoice() }) {
+                Icon(painterResource(R.drawable.ic_mic_24dp), stringResource(R.string.recording_resume))
             }
         }
     }
@@ -96,7 +137,7 @@ internal fun RoundVideoOverlay(state: ConversationScreenState, listener: Convers
             )
         }
         RoundVideoContent(
-            open, bounds,
+            open, bounds, state.roundVideoControls,
             onExit = listener::onCloseRoundVideo,
             suspendCamera = { state.roundVideoOpen.value = false },
             send = { file ->
@@ -109,11 +150,11 @@ internal fun RoundVideoOverlay(state: ConversationScreenState, listener: Convers
 
 private const val RoundVideoLimitMs = 60_000L
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun RoundVideoContent(
     open: Boolean,
     bounds: Modifier,
+    controls: RoundVideoControls,
     onExit: (resumeVoice: Boolean) -> Unit,
     suspendCamera: () -> Unit,
     send: (File) -> Unit,
@@ -219,6 +260,7 @@ private fun RoundVideoContent(
         }
     }
     val latestOpen by rememberUpdatedState(open)
+    var overlayBounds by remember { mutableStateOf(Rect.Zero) }
     fun newClip() = File(context.cacheDir, "impulse-circle-${UUID.randomUUID()}.mp4")
     fun record() {
         val video = capture ?: return
@@ -305,14 +347,60 @@ private fun RoundVideoContent(
         }
     }
 
-    BoxWithConstraints(
-        Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null) {},
-    ) {
+    val review = ready?.takeIf { recording == null && !finishing }
+    val active = recording != null || finishing
+    LaunchedEffect(capture, open) {
+        if (open && capture != null && pending == null && ready == null) record()
+    }
+    SideEffect {
+        controls.elapsed = elapsed
+        controls.levels = levels
+        controls.paused = review != null
+        controls.canToggle = open && !finishing && trash.value == 0f &&
+            (active || (capture != null && completedDuration < RoundVideoLimitMs))
+        controls.canSend = open && !finishing && (review != null || elapsed > completedDuration) && trash.value == 0f
+        controls.canPreview = review != null
+        controls.playing = playing
+        if (review == null) controls.previewProgress = 0f
+        controls.onVoice = { if (trash.value == 0f && exitAfterRecording == null) exit(true) }
+        controls.onDiscard = {
+            if (trash.value == 0f) work.launch {
+                trash.animateTo(1f, tween(330))
+                exit(false)
+            }
+        }
+        controls.onToggle = {
+            val current = recording
+            if (current == null) record()
+            else {
+                finishing = true
+                current.stop()
+            }
+        }
+        controls.onSend = {
+            val current = recording
+            if (current != null) {
+                sendAfterRecording = true
+                finishing = true
+                current.stop()
+            } else if (review != null) {
+                ready = null
+                send(review)
+            }
+        }
+        controls.onPreview = { if (review != null) playing = !playing }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { overlayBounds = it.boundsInWindow() }) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val composerTop = with(density) { (controls.bounds.top - overlayBounds.top).toDp() }
+            .coerceIn(0.dp, maxHeight)
+        if (open) {
+            Spacer(Modifier.fillMaxWidth().height(composerTop)
+                .clickable(remember { MutableInteractionSource() }, indication = null) {})
+        }
         val diameter = minOf((maxWidth - 32.dp).coerceAtLeast(0.dp), (maxHeight - 112.dp).coerceAtLeast(0.dp), 320.dp)
-        val review = ready?.takeIf { recording == null && !finishing }
         val trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
         val recordColor = MaterialTheme.colorScheme.error
-        val active = recording != null || finishing
         val ringProgress = androidx.compose.animation.core.animateFloatAsState(
             elapsed.toFloat() / RoundVideoLimitMs, tween(180), label = "videoRingProgress",
         )
@@ -323,8 +411,10 @@ private fun RoundVideoContent(
                 val travel = ((p - 0.45f) / 0.55f).coerceIn(0f, 1f)
                 scaleX = 1f + (minOf(22.dp.toPx() / size.width.coerceAtLeast(1f), 1f) - 1f) * collapse
                 scaleY = scaleX
-                translationX = -(this@BoxWithConstraints.maxWidth / 2 - 32.dp).toPx() * travel
-                translationY = (this@BoxWithConstraints.maxHeight / 2 - 32.dp).toPx() * travel
+                val center = overlayBounds.center
+                val trashX = controls.bounds.left + 24.dp.toPx()
+                translationX = (trashX - center.x) * travel
+                translationY = (controls.bounds.center.y - center.y) * travel
                 alpha = if (p > 0.85f) (1f - p) / 0.15f else 1f
             },
         ) {
@@ -335,7 +425,10 @@ private fun RoundVideoContent(
                         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize().clip(CircleShape)
                             .graphicsLayer { alpha = if (review == null) 1f else 0f })
                     }
-                    if (review != null) RoundVideoPlayback(review, playing, onStop = { playing = false })
+                    if (review != null) RoundVideoPlayback(
+                        review, playing, onStop = { playing = false },
+                        onProgress = { controls.previewProgress = it },
+                    )
                     if (error) Text(stringResource(R.string.round_video_error),
                         modifier = Modifier.background(MaterialTheme.colorScheme.surface).padding(12.dp))
                 }
@@ -350,94 +443,20 @@ private fun RoundVideoContent(
                 }
             }
         }
-        val controlShapes = IconButtonDefaults.shapes(
-            shape = RoundedCornerShape(16.dp), pressedShape = CircleShape,
-        )
-        val stripReveal = remember { Animatable(0f) }
-        LaunchedEffect(open) {
-            stripReveal.animateTo(if (open) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = 540f))
-        }
-        Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer {
-            translationY = (1f - stripReveal.value) * 16.dp.toPx()
-        }, color = MaterialTheme.colorScheme.surfaceContainer) {
-            Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalIconButton(
-                    onClick = {
-                        work.launch {
-                            trash.animateTo(1f, tween(330))
-                            exit(false)
-                        }
-                    },
-                    enabled = open && trash.value == 0f,
-                    shapes = controlShapes,
-                ) { Icon(painterResource(R.drawable.ic_delete_24dp), stringResource(R.string.cancel)) }
-                Row(Modifier.weight(1f).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(recordingTimerText(elapsed), style = MaterialTheme.typography.labelMedium)
-                    val ink = MaterialTheme.colorScheme.primary
-                    Canvas(Modifier.weight(1f).height(44.dp).padding(horizontal = 5.dp)) {
-                        val step = size.width / levels.size
-                        levels.forEachIndexed { index, level ->
-                            val height = 2.dp.toPx() + kotlin.math.sqrt(level) * size.height * 0.76f
-                            drawLine(ink, androidx.compose.ui.geometry.Offset(step * (index + 0.5f), (size.height - height) / 2),
-                                androidx.compose.ui.geometry.Offset(step * (index + 0.5f), (size.height + height) / 2),
-                                strokeWidth = (step * 0.55f).coerceAtLeast(1f),
-                                cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                        }
-                    }
-                    if (review != null) {
-                        IconButton(onClick = { playing = !playing }, modifier = Modifier.size(40.dp)) {
-                            Icon(painterResource(if (playing) R.drawable.ic_pause_24dp else R.drawable.ic_play_arrow_24dp),
-                                stringResource(if (playing) R.string.recording_pause else R.string.round_video_play))
-                        }
-                    }
-                }
-                IconButton(onClick = { exit(true) }, enabled = open && trash.value == 0f && exitAfterRecording == null) {
-                    Icon(painterResource(R.drawable.ic_mic_24dp), stringResource(R.string.recording_resume))
-                }
-                FilledTonalIconButton(
-                    onClick = {
-                        val current = recording
-                        if (current == null) record()
-                        else {
-                            finishing = true
-                            current.stop()
-                        }
-                    },
-                    enabled = open && !finishing && trash.value == 0f &&
-                        (active || (capture != null && completedDuration < RoundVideoLimitMs)),
-                    shapes = controlShapes,
-                ) {
-                    AnimatedContent(targetState = active, label = "videoRecordButton") { recordingNow ->
-                        Icon(painterResource(if (recordingNow) R.drawable.ic_pause_24dp else R.drawable.ic_videocam_24dp),
-                            stringResource(if (recordingNow) R.string.recording_pause else if (review == null)
-                                R.string.round_video_record else R.string.recording_resume))
-                    }
-                }
-                FilledIconButton(
-                    onClick = {
-                        val current = recording
-                        if (current != null) {
-                            sendAfterRecording = true
-                            finishing = true
-                            current.stop()
-                        } else if (review != null) {
-                            ready = null
-                            send(review)
-                        }
-                    },
-                    enabled = open && !finishing && (review != null || elapsed > completedDuration) && trash.value == 0f,
-                    shapes = controlShapes,
-                ) { Icon(painterResource(R.drawable.ic_send_24dp), stringResource(R.string.send_message)) }
-            }
-        }
+
     }
 }
 
 @Composable
-internal fun RoundVideoPlayback(file: File, playing: Boolean, onStop: () -> Unit) {
+internal fun RoundVideoPlayback(
+    file: File,
+    playing: Boolean,
+    onStop: () -> Unit,
+    onProgress: ((Float) -> Unit)? = null,
+) {
     val latestPlaying by rememberUpdatedState(playing)
     val latestOnStop by rememberUpdatedState(onStop)
+    val latestOnProgress by rememberUpdatedState(onProgress)
     val owner = LocalLifecycleOwner.current
     var player by remember(file) { mutableStateOf<android.media.MediaPlayer?>(null) }
     fun release() {
@@ -461,6 +480,15 @@ internal fun RoundVideoPlayback(file: File, playing: Boolean, onStop: () -> Unit
         if (prepared) player?.let {
             if (playing && !it.isPlaying) it.start()
             else if (!playing && it.isPlaying) it.pause()
+        }
+    }
+    LaunchedEffect(player, playing, prepared) {
+        val current = player ?: return@LaunchedEffect
+        if (!prepared || onProgress == null || !playing) return@LaunchedEffect
+        while (player === current && prepared) {
+            val duration = current.duration
+            if (duration > 0) latestOnProgress?.invoke(current.currentPosition.toFloat() / duration)
+            delay(40)
         }
     }
     key(file) {
@@ -492,7 +520,11 @@ internal fun RoundVideoPlayback(file: File, playing: Boolean, onStop: () -> Unit
                                     prepared = true
                                     if (!latestPlaying) it.seekTo(1)
                                 }
-                                mp.setOnCompletionListener { it.seekTo(1); latestOnStop() }
+                                mp.setOnCompletionListener {
+                                    it.seekTo(1)
+                                    latestOnProgress?.invoke(0f)
+                                    latestOnStop()
+                                }
                                 mp.setOnErrorListener { _, _, _ -> prepared = false; latestOnStop(); true }
                                 player = mp
                                 mp.prepareAsync()

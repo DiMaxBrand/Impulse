@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import eu.siacs.conversations.ui.attachmentBoundsOnScreen
 import androidx.compose.ui.layout.boundsInWindow
+import eu.siacs.conversations.ui.roundVideoComposer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -338,8 +339,9 @@ private fun ComposerRow(
     val view = androidx.compose.ui.platform.LocalView.current
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0 &&
         android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R
+    val video = state.roundVideoControls.takeIf { state.roundVideoOpen.value }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp).roundVideoComposer(state),
         verticalAlignment = Alignment.Bottom,
     ) {
         AttachOrDiscardBubble(
@@ -351,7 +353,8 @@ private fun ComposerRow(
             allowPull = !keyboardVisible,
             onAnchor = { state.attachAnchor.value = it },
             onClick = {
-                if (isRecording) listener.onCancelRecording()
+                if (video != null) video.onDiscard()
+                else if (isRecording) listener.onCancelRecording()
                 else if (view.canCoverAttachmentKeyboard()) {
                     state.attachOverKeyboard.value = true
                     state.attachCardOpen.value = true
@@ -376,9 +379,10 @@ private fun ComposerRow(
         PauseBubble(
             backdrop = backdrop,
             rec = rec,
-            paused = lastRecording?.paused == true,
-            enabled = isRecording && !state.recordingDiscarding.value,
-            onClick = { listener.onPauseRecording() },
+            paused = video?.paused ?: (lastRecording?.paused == true),
+            video = video != null,
+            enabled = isRecording && !state.recordingDiscarding.value && (video?.canToggle ?: true),
+            onClick = { if (video != null) video.onToggle() else listener.onPauseRecording() },
         )
         val send: @Composable (Modifier, Float) -> Unit = { gesture, alpha ->
             SendBubble(
@@ -392,10 +396,11 @@ private fun ComposerRow(
                     else -> R.drawable.ic_send_24dp
                 },
                 isSend = isRecording || !showMic,
-                enabled = isRecording || showMic || hasText || hasAttachments,
+                enabled = video?.canSend ?: (isRecording || showMic || hasText || hasAttachments),
                 push = { push },
                 onClick = {
                     when {
+                        video != null -> video.onSend()
                         isRecording -> listener.onSendRecording()
                         hasAttachments -> listener.onCommitAttachments()
                         showMic -> listener.onStartRecording()
@@ -404,7 +409,7 @@ private fun ComposerRow(
                 },
             )
         }
-        if (conversation != null && state.canSchedule(conversation) &&
+        if (video == null && conversation != null && state.canSchedule(conversation) &&
             (if (isRecording) !state.recordingDiscarding.value else hasText || hasAttachments)
         ) {
             eu.siacs.conversations.ui.SendLaterGesture(
@@ -605,6 +610,7 @@ private fun PauseBubble(
     backdrop: GlassStack,
     rec: Animatable<Float, AnimationVector1D>,
     paused: Boolean,
+    video: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
@@ -633,7 +639,11 @@ private fun PauseBubble(
             fluidPresence = { rec.value.coerceIn(0f, 1f) * (0.6f + 0.4f * rec.value.coerceIn(0f, 1f)) },
         ) {
             Icon(
-                painter = painterResource(if (paused) R.drawable.ic_mic_24dp else R.drawable.ic_pause_24dp),
+                painter = painterResource(when {
+                    !paused -> R.drawable.ic_pause_24dp
+                    video -> R.drawable.ic_play_arrow_24dp
+                    else -> R.drawable.ic_mic_24dp
+                }),
                 contentDescription = if (enabled) stringResource(
                     if (paused) R.string.recording_resume else R.string.recording_pause
                 ) else null,

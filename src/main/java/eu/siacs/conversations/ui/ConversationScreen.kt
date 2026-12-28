@@ -216,6 +216,7 @@ internal enum class ReactionHelpAction { DISMISS, SCROLL }
 /** Observable state for the Compose conversation screen. */
 class ConversationScreenState {
     val roundVideoOpen = mutableStateOf(false)
+    internal val roundVideoControls = RoundVideoControls()
     internal val sendLaunches = SendLaunchState()
     // Bound only for the lifetime of the AndroidView in ComposerTextField.
     internal var composerEditor: EditText? = null
@@ -8871,28 +8872,41 @@ private fun openUrl(context: android.content.Context, url: String) {
 private fun RecordingBar(state: ConversationScreenState, recording: RecordingUiState.Active,
     listener: ConversationScreenListener) {
     val available = !state.recordingDiscarding.value
+    val video = state.roundVideoControls.takeIf { state.roundVideoOpen.value }
     val conversation = state.conversation.value
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp).height(48.dp),
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp).height(48.dp)
+        .roundVideoComposer(state),
         verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = listener::onCancelRecording, enabled = available) {
+        IconButton(onClick = { if (video != null) video.onDiscard() else listener.onCancelRecording() },
+            enabled = available) {
             Icon(painterResource(R.drawable.ic_delete_24dp), stringResource(R.string.cancel),
                 tint = MaterialTheme.colorScheme.error)
         }
         RecordingTimeline(state, recording, listener, Modifier.weight(1f).padding(horizontal = 4.dp))
         RoundVideoEntry(state, available, listener::onOpenRoundVideo)
-        IconButton(onClick = listener::onPauseRecording, enabled = available) {
-            Icon(painterResource(if (recording.paused) R.drawable.ic_mic_24dp else R.drawable.ic_pause_24dp),
-                stringResource(if (recording.paused) R.string.recording_resume else R.string.recording_pause))
+        val paused = video?.paused ?: recording.paused
+        IconButton(
+            onClick = { if (video != null) video.onToggle() else listener.onPauseRecording() },
+            enabled = available && (video?.canToggle ?: true),
+        ) {
+            val icon = when {
+                !paused -> R.drawable.ic_pause_24dp
+                video != null -> R.drawable.ic_play_arrow_24dp
+                else -> R.drawable.ic_mic_24dp
+            }
+            Icon(painterResource(icon), stringResource(if (paused) R.string.recording_resume else R.string.recording_pause))
         }
         // Keep the expressive send appearance active; early taps remain ignored in the handler.
         val send: @Composable (Modifier, Float) -> Unit = { gesture, alpha ->
-            FilledIconButton(onClick = { if (available) listener.onSendRecording() },
+            FilledIconButton(
+                onClick = { if (video != null) video.onSend() else if (available) listener.onSendRecording() },
+                enabled = video?.canSend ?: true,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.size(48.dp).then(gesture).graphicsLayer { this.alpha = alpha }) {
                 Icon(painterResource(R.drawable.ic_send_24dp), stringResource(R.string.send_message))
             }
         }
-        if (available && conversation != null && state.canSchedule(conversation)) {
+        if (video == null && available && conversation != null && state.canSchedule(conversation)) {
             SendLaterGesture(
                 identity = conversation.getUuid(),
                 selfChat = conversation.withSelf(),
