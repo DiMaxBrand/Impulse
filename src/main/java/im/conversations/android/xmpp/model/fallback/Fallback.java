@@ -47,6 +47,15 @@ public class Fallback extends Extension {
 
     public sealed interface Range permits StartEndRange, FullRange {
         boolean isEntire(final LocalizedContent content);
+
+        // A reply fallback must leave a visible message. Keep malformed ranges intact.
+        default String stripReplyQuote(final String text) {
+            if (!(this instanceof StartEndRange range) || range.start() != 0 || range.end() <= 0
+                    || range.end() >= text.codePointCount(0, text.length())) {
+                return text;
+            }
+            return text.substring(text.offsetByCodePoints(0, range.end()));
+        }
     }
 
     private record StartEndRange(int start, int end) implements Range {

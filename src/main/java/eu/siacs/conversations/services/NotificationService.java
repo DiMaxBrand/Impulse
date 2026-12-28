@@ -111,6 +111,7 @@ public class NotificationService {
     public static final int ONGOING_VIDEO_TRANSCODING_NOTIFICATION_ID =
             NOTIFICATION_ID_MULTIPLIER * 14;
     private final XmppConnectionService mXmppConnectionService;
+    private android.media.MediaPlayer mRingtonePlayer = null;
     private final LinkedHashMap<String, ArrayList<Message>> notifications = new LinkedHashMap<>();
     private final HashMap<Conversation, AtomicInteger> mBacklogMessageCounter = new HashMap<>();
     private final LinkedHashMap<Conversational, MissedCallsInfo> mMissedCalls =
@@ -513,6 +514,23 @@ public class NotificationService {
         }
     }
 
+    public void showScheduledReminder(final String conversationUuid, final String messageUuid) {
+        final String channelId = "scheduled_reminders";
+        final String title = mXmppConnectionService.getString(R.string.scheduled_reminder);
+        final var manager = mXmppConnectionService.getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(
+                new NotificationChannel(channelId, title, NotificationManager.IMPORTANCE_DEFAULT));
+        final Notification notification =
+                new Builder(mXmppConnectionService, channelId)
+                        .setSmallIcon(R.drawable.ic_schedule_24dp)
+                        .setContentTitle(title)
+                        .setAutoCancel(true)
+                        .setOnlyAlertOnce(true)
+                        .setContentIntent(createContentIntent(conversationUuid, null, messageUuid))
+                        .build();
+        notify(messageUuid, 0, notification);
+    }
+
     public void pushFailedDelivery(final Message message) {
         final Conversation conversation = (Conversation) message.getConversation();
         if (this.mIsInForeground
@@ -566,9 +584,114 @@ public class NotificationService {
         }
     }
 
+    private boolean needsRingtoneWorkaround() {
+        return new AppSettings(mXmppConnectionService).isWorkaroundCallsEnabled();
+    }
+
+    private boolean needsMessageSoundWorkaround() {
+        return new AppSettings(mXmppConnectionService).isWorkaroundMessagesEnabled();
+    }
+
+    private void playMessageSoundWorkaround() {
+        final var appSettings = new AppSettings(mXmppConnectionService);
+        final Uri uri = appSettings.getWorkaroundMessageSound();
+        if (uri == null) return;
+        try {
+            final android.media.MediaPlayer player = new android.media.MediaPlayer();
+            player.setAudioStreamType(AudioManager.STREAM_NOTIFICATION);
+            player.setDataSource(mXmppConnectionService, uri);
+            player.setLooping(false);
+            player.setOnCompletionListener(
+                    mp -> {
+                        mp.release();
+                    });
+            player.prepare();
+            player.start();
+        } catch (Exception e) {
+            Log.w(Config.LOGTAG, "message sound workaround failed: " + e.getMessage());
+        }
+    }
+
+    private void startRingtoneWorkaround(final Uri ringtoneUri) {
+        stopRingtoneWorkaround();
+        if (ringtoneUri == null) return;
+        try {
+            mRingtonePlayer = new android.media.MediaPlayer();
+            mRingtonePlayer.setAudioStreamType(AudioManager.STREAM_NOTIFICATION);
+            mRingtonePlayer.setDataSource(mXmppConnectionService, ringtoneUri);
+            mRingtonePlayer.setLooping(true);
+            mRingtonePlayer.prepare();
+            mRingtonePlayer.start();
+        } catch (Exception e) {
+            Log.w(Config.LOGTAG, "ringtone workaround failed: " + e.getMessage());
+            stopRingtoneWorkaround();
+        }
+    }
+
+    private void stopRingtoneWorkaround() {
+        if (mRingtonePlayer != null) {
+            try {
+                mRingtonePlayer.stop();
+                mRingtonePlayer.release();
+            } catch (Exception ignored) {
+            }
+            mRingtonePlayer = null;
+        }
+    }
+
     public synchronized void startRinging(
             final AbstractJingleConnection.Id id, final Set<Media> media) {
+        XmppConnectionService.markRinging();
         showIncomingCallNotification(id, media, false);
+        notifyMissingCallPermissionsIfNeeded();
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+                && needsRingtoneWorkaround()) {
+            final Uri ringtone = new AppSettings(mXmppConnectionService).getWorkaroundCallSound();
+            startRingtoneWorkaround(ringtone);
+        }
+    }
+
+    private static final int MISSING_CALL_PERMISSIONS_NOTIFICATION_ID = 90017;
+    private static final long MISSING_CALL_PERMISSIONS_MIN_INTERVAL_MS = 6L * 60 * 60 * 1000;
+    private long lastMissingCallPermissionsNotification = 0L;
+
+    // Phones sometimes switch the "display over other apps" / full-screen-call permissions off
+    // again on their own (auto-reset for unused apps, resets after an update). When a call comes
+    // in and one is missing, leave a notification that opens the setup screen to fix it -- at
+    // most every few hours, so it can't nag.
+    private void notifyMissingCallPermissionsIfNeeded() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
+            return;
+        }
+        final long now = System.currentTimeMillis();
+        if (now - lastMissingCallPermissionsNotification < MISSING_CALL_PERMISSIONS_MIN_INTERVAL_MS
+                || !eu.siacs.conversations.ui.CallPermissions.anyMissing(mXmppConnectionService)) {
+            return;
+        }
+        lastMissingCallPermissionsNotification = now;
+        final Intent intent =
+                new Intent(
+                        mXmppConnectionService,
+                        eu.siacs.conversations.ui.NotificationSetupActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        final Notification.Builder builder =
+                new Notification.Builder(mXmppConnectionService, "error")
+                        .setSmallIcon(R.drawable.ic_error_24dp)
+                        .setContentTitle(
+                                mXmppConnectionService.getString(
+                                        R.string.call_permissions_missing_title))
+                        .setContentText(
+                                mXmppConnectionService.getString(
+                                        R.string.call_permissions_missing_text))
+                        .setAutoCancel(true)
+                        .setContentIntent(
+                                PendingIntent.getActivity(
+                                        mXmppConnectionService,
+                                        146,
+                                        intent,
+                                        PendingIntent.FLAG_IMMUTABLE
+                                                | PendingIntent.FLAG_UPDATE_CURRENT));
+        notify(MISSING_CALL_PERMISSIONS_NOTIFICATION_ID, builder.build());
     }
 
     private void showIncomingCallNotification(
@@ -633,8 +756,15 @@ public class NotificationService {
         builder.setFullScreenIntent(pendingIntent, true);
         builder.setContentIntent(pendingIntent); // old androids need this?
         builder.setOngoing(true);
-        builder.addAction(
-                new NotificationCompat.Action.Builder(
+        if (Build.VERSION.SDK_INT >= 35) {
+            builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(
+                    new Person.Builder().setName(contact.getDisplayName()).setImportant(true).build(),
+                    createCallAction(id.sessionId, XmppConnectionService.ACTION_DISMISS_CALL, 102),
+                    createPendingRtpSession(id, RtpSessionActivity.ACTION_ACCEPT_CALL, 103))
+                    .setIsVideo(media.contains(Media.VIDEO)));
+        } else {
+            builder.addAction(
+                    new NotificationCompat.Action.Builder(
                                 R.drawable.ic_call_end_24dp,
                                 mXmppConnectionService.getString(R.string.dismiss_call),
                                 createCallAction(
@@ -642,13 +772,14 @@ public class NotificationService {
                                         XmppConnectionService.ACTION_DISMISS_CALL,
                                         102))
                         .build());
-        builder.addAction(
-                new NotificationCompat.Action.Builder(
+            builder.addAction(
+                    new NotificationCompat.Action.Builder(
                                 R.drawable.ic_call_24dp,
                                 mXmppConnectionService.getString(R.string.answer_call),
                                 createPendingRtpSession(
                                         id, RtpSessionActivity.ACTION_ACCEPT_CALL, 103))
                         .build());
+        }
         modifyIncomingCall(builder);
         final Notification notification = builder.build();
         notification.audioAttributes =
@@ -689,13 +820,20 @@ public class NotificationService {
         builder.setCategory(NotificationCompat.CATEGORY_CALL);
         builder.setContentIntent(createPendingRtpSession(id, Intent.ACTION_VIEW, 101));
         builder.setOngoing(true);
-        builder.addAction(
-                new NotificationCompat.Action.Builder(
+        if (Build.VERSION.SDK_INT >= 35) {
+            builder.setStyle(NotificationCompat.CallStyle.forOngoingCall(
+                    new Person.Builder().setName(id.getContact().getDisplayName()).setImportant(true).build(),
+                    createCallAction(id.sessionId, XmppConnectionService.ACTION_END_CALL, 104))
+                    .setIsVideo(ongoingCall.media.contains(Media.VIDEO)));
+        } else {
+            builder.addAction(
+                    new NotificationCompat.Action.Builder(
                                 R.drawable.ic_call_end_24dp,
                                 mXmppConnectionService.getString(R.string.hang_up),
                                 createCallAction(
                                         id.sessionId, XmppConnectionService.ACTION_END_CALL, 104))
                         .build());
+        }
         builder.setLocalOnly(true);
         return builder.build();
     }
@@ -720,6 +858,12 @@ public class NotificationService {
 
     public void cancelIncomingCallNotification() {
         cancel(INCOMING_CALL_NOTIFICATION_ID);
+        // The ringtone workaround plays via a manually-started, manually-looped MediaPlayer,
+        // entirely independent of the notification channel's own sound -- cancelling the
+        // system notification does nothing to it. Without this, dismissing/answering/ending a
+        // call left it looping forever (setLooping(true)) since nothing else on any call-end
+        // path ever called stopRingtoneWorkaround().
+        stopRingtoneWorkaround();
     }
 
     public boolean stopSoundAndVibration() {
@@ -735,6 +879,10 @@ public class NotificationService {
             Log.d(Config.LOGTAG, "stopping sound and vibration for incoming call notification");
             showIncomingCallNotification(
                     jingleRtpConnection.getId(), jingleRtpConnection.getMedia(), true);
+            // Same gap as cancelIncomingCallNotification() -- the ringtone workaround's
+            // MediaPlayer is a separate sound source the notification channel knows nothing
+            // about, so "stop sound and vibration" needs to stop it explicitly too.
+            stopRingtoneWorkaround();
             return true;
         }
         return false;
@@ -832,6 +980,23 @@ public class NotificationService {
         }
     }
 
+    /**
+     * Rebuilds an already-showing notification's content from scratch (silently — same notify=false
+     * as clear() above) if, and only if, [message] is actually part of it right now. Used when a
+     * message's own displayed text changes without the message itself being added or removed from
+     * the notification list — e.g. entering/leaving "being edited" state, where
+     * UIHelper.getMessagePreview() needs to be re-evaluated to show "Editing…" or revert away from
+     * it. A no-op for a message that isn't currently in the shade at all.
+     */
+    public void refreshMessage(final Message message) {
+        synchronized (this.notifications) {
+            final var list = this.notifications.get(message.getConversation().getUuid());
+            if (list != null && list.contains(message)) {
+                updateNotification(false);
+            }
+        }
+    }
+
     public void clearMessages() {
         synchronized (notifications) {
             for (ArrayList<Message> messages : notifications.values()) {
@@ -843,14 +1008,64 @@ public class NotificationService {
     }
 
     public void clearMessages(final Conversation conversation) {
+        clearMessages(conversation, true);
+    }
+
+    public void dismissOpenedChatNotification(final Conversation conversation) {
+        clearMessages(conversation, false);
+    }
+
+    private void clearMessages(final Conversation conversation, final boolean markDirectReplyRead) {
         synchronized (this.mBacklogMessageCounter) {
             this.mBacklogMessageCounter.remove(conversation);
         }
         synchronized (notifications) {
-            markAsReadIfHasDirectReply(conversation);
+            if (markDirectReplyRead) {
+                markAsReadIfHasDirectReply(conversation);
+            }
             if (notifications.remove(conversation.getUuid()) != null) {
                 cancel(conversation.getUuid(), NOTIFICATION_ID);
                 updateNotification(false, null, true);
+            }
+        }
+    }
+
+    /**
+     * Progressive counterpart to {@link #clearMessages(Conversation)} -- removes only
+     * [readMessages] from this conversation's notification instead of wiping the whole thing
+     * unconditionally. Used by markRead()'s dismiss path, which now fires as messages scroll into
+     * view rather than once when the whole conversation is closed/reopened (see
+     * ConversationScreen.kt's viewport-tracking effect) -- without this, the very first message
+     * scrolling into view would blow away the notification for every other still-unread message in
+     * the same conversation, not just the one that was actually read.
+     *
+     * <p>Falls through to the same full-clear behavior as clearMessages(Conversation) once
+     * [readMessages] happens to cover everything still in the shade (the conversation's whole
+     * unread backlog scrolled into view, or was the only message to begin with) -- same
+     * cancel()/mBacklogMessageCounter cleanup, not a separate code path for that case.
+     */
+    public void clearMessages(final Conversation conversation, final List<Message> readMessages) {
+        if (readMessages.isEmpty()) {
+            return;
+        }
+        synchronized (notifications) {
+            final var list = notifications.get(conversation.getUuid());
+            if (list == null) {
+                return;
+            }
+            markAsReadIfHasDirectReply(list);
+            if (!list.removeAll(readMessages)) {
+                return;
+            }
+            if (list.isEmpty()) {
+                synchronized (this.mBacklogMessageCounter) {
+                    this.mBacklogMessageCounter.remove(conversation);
+                }
+                notifications.remove(conversation.getUuid());
+                cancel(conversation.getUuid(), NOTIFICATION_ID);
+                updateNotification(false, null, true);
+            } else {
+                updateNotification(false);
             }
         }
     }
@@ -952,6 +1167,7 @@ public class NotificationService {
                         buildSingleConversations(notifications.values().iterator().next(), notify);
                 modifyForSoundVibrationAndLight(mBuilder, notify, preferences);
                 notify(NOTIFICATION_ID, mBuilder.build());
+                if (notify && needsMessageSoundWorkaround()) playMessageSoundWorkaround();
             } else {
                 mBuilder = buildMultipleConversation(notify);
                 if (notifyOnlyOneChild) {
@@ -976,6 +1192,7 @@ public class NotificationService {
                     }
                 }
                 notify(NOTIFICATION_ID, mBuilder.build());
+                if (notify && needsMessageSoundWorkaround()) playMessageSoundWorkaround();
             }
         }
     }
@@ -1409,7 +1626,10 @@ public class NotificationService {
         notificationBuilder.setWhen(conversation.getLatestMessage().getTimeSent());
         notificationBuilder.setSmallIcon(R.drawable.ic_app_icon_notification);
         notificationBuilder.setDeleteIntent(createDeleteIntent(conversation));
-        notificationBuilder.setContentIntent(createContentIntent(conversation));
+        // Deep-link to the most recent unread message this notification is actually showing,
+        // instead of just opening the conversation at its default (bottom) position.
+        notificationBuilder.setContentIntent(
+                createContentIntent(conversation, messages.get(messages.size() - 1).getUuid()));
         if (channel.equals(MESSAGES_NOTIFICATION_CHANNEL) && info != null) {
             // when do not want 'customized' notifications for silent notifications in their
             // respective channels
@@ -1630,30 +1850,32 @@ public class NotificationService {
     }
 
     private PendingIntent createContentIntent(
-            final String conversationUuid, final String downloadMessageUuid) {
+            final String conversationUuid,
+            final String downloadMessageUuid,
+            final String scrollToMessageUuid) {
         final Intent viewConversationIntent =
                 new Intent(mXmppConnectionService, ConversationsActivity.class);
         viewConversationIntent.setAction(ConversationsActivity.ACTION_VIEW_CONVERSATION);
         viewConversationIntent.putExtra(ConversationsActivity.EXTRA_CONVERSATION, conversationUuid);
+        final int actionId;
         if (downloadMessageUuid != null) {
             viewConversationIntent.putExtra(
                     ConversationsActivity.EXTRA_DOWNLOAD_UUID, downloadMessageUuid);
-            return PendingIntent.getActivity(
-                    mXmppConnectionService,
-                    generateRequestCode(conversationUuid, 8),
-                    viewConversationIntent,
-                    s()
-                            ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
-                            : PendingIntent.FLAG_UPDATE_CURRENT);
+            actionId = 8;
+        } else if (scrollToMessageUuid != null) {
+            viewConversationIntent.putExtra(
+                    ConversationsActivity.EXTRA_MESSAGE_UUID, scrollToMessageUuid);
+            actionId = 11;
         } else {
-            return PendingIntent.getActivity(
-                    mXmppConnectionService,
-                    generateRequestCode(conversationUuid, 10),
-                    viewConversationIntent,
-                    s()
-                            ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
-                            : PendingIntent.FLAG_UPDATE_CURRENT);
+            actionId = 10;
         }
+        return PendingIntent.getActivity(
+                mXmppConnectionService,
+                generateRequestCode(conversationUuid, actionId),
+                viewConversationIntent,
+                s()
+                        ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+                        : PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     private int generateRequestCode(String uuid, int actionId) {
@@ -1666,11 +1888,23 @@ public class NotificationService {
     }
 
     private PendingIntent createDownloadIntent(final Message message) {
-        return createContentIntent(message.getConversationUuid(), message.getUuid());
+        return createContentIntent(message.getConversationUuid(), message.getUuid(), null);
     }
 
     private PendingIntent createContentIntent(final Conversational conversation) {
-        return createContentIntent(conversation.getUuid(), null);
+        return createContentIntent(conversation.getUuid(), null, null);
+    }
+
+    /**
+     * Content intent for a single-conversation notification that deep-links straight to
+     * [scrollToMessageUuid] -- reuses the exact scroll+highlight mechanism a tapped reply card
+     * already triggers (ConversationScreenState.requestScrollToUuid, wired in
+     * ConversationComposeFragment.reInit() via EXTRA_MESSAGE_UUID) rather than just opening the
+     * conversation at its default (bottom) position.
+     */
+    private PendingIntent createContentIntent(
+            final Conversational conversation, final String scrollToMessageUuid) {
+        return createContentIntent(conversation.getUuid(), null, scrollToMessageUuid);
     }
 
     private PendingIntent createDeleteIntent(final Conversation conversation) {
@@ -1810,6 +2044,16 @@ public class NotificationService {
 
     public void setIsInForeground(final boolean foreground) {
         this.mIsInForeground = foreground;
+    }
+
+    // Same condition already used to suppress notifications for the conversation currently on
+    // screen (see pushFailedDelivery() above) — reused wherever else "is the user actually
+    // looking at this chat right now" needs answering, e.g. deciding whether an incoming message
+    // correction should immediately send a fresh read receipt instead of just sitting unread.
+    public boolean isConversationOpen(final Conversation conversation) {
+        return this.mIsInForeground
+                && !new Device(mXmppConnectionService).isScreenLocked()
+                && this.mOpenConversation == conversation;
     }
 
     private int getPixel(final int dp) {

@@ -10,7 +10,10 @@ import com.google.common.base.Suppliers
 import eu.siacs.conversations.persistance.DatabaseBackend
 import eu.siacs.conversations.services.EmojiInitializationService
 import eu.siacs.conversations.ui.util.SettingsUtils
+import eu.siacs.conversations.update.UpdatePreferences
 import eu.siacs.conversations.utils.ExceptionHelper
+import eu.siacs.conversations.worker.ApkCleanupWorker
+import eu.siacs.conversations.worker.UpdateCheckWorker
 import java.security.Security
 import org.conscrypt.Conscrypt
 
@@ -30,12 +33,28 @@ class Conversations : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        eu.siacs.conversations.ui.LauncherBrand.migrateToImpulse(this)
         installSecurityProvider()
         CONTEXT = this.applicationContext
+        // A crash or process restart must always recover the real conversation list.
+        val flags = eu.siacs.conversations.utils.FeatureFlagPreferences(this)
+        if (flags.getOverride(FeatureFlag.DEMO_MODE) == true) flags.setOverride(FeatureFlag.DEMO_MODE, false)
+        // Only transient demo recordings live here; real conversation media is elsewhere.
+        java.io.File(cacheDir, "impulse_demo_recordings").listFiles()?.forEach { file ->
+            if (file.isFile && file.name.startsWith("voice_")) file.delete()
+        }
         AppSettings.migratePreferences(applicationContext)
         EmojiInitializationService.execute(applicationContext)
         ExceptionHelper.init(applicationContext)
         SettingsUtils.applyThemeSettings(this)
+        eu.siacs.conversations.ui.AppearanceState.init(this)
+        // Once per process start, before any UI (or the developer-options manual version
+        // picker, which deliberately stages non-newer versions) can run — see
+        // UpdatePreferences.clearIfNotNewerThan() for why this exists.
+        UpdatePreferences(this).reconcileTransition(BuildConfig.VERSION_NAME)
+        UpdatePreferences(this).clearIfNotNewerThan(BuildConfig.VERSION_NAME)
+        UpdateCheckWorker.schedule(this)
+        ApkCleanupWorker.schedule(this)
     }
 
     fun resetAccounts() {

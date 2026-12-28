@@ -2,7 +2,7 @@ import java.util.Properties
 
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 plugins {
-    id("com.android.application") version "9.2.1"
+    id("com.android.application") version "9.4.1"
     id("com.diffplug.spotless") version "8.4.0"
     id("org.jetbrains.kotlin.plugin.compose") version "2.3.21"
 }
@@ -13,14 +13,14 @@ repositories {
     maven { url = uri("https://jitpack.io") }
 }
 
-val abiCodes = mapOf("armeabi-v7a" to 1, "x86" to 2, "x86_64" to 3, "arm64-v8a" to 4)
+val abiCodes = mapOf("arm64-v8a" to 4)
 
 val signingProps = Properties()
 val signingPropsFile = rootProject.file("signing.properties")
 if (signingPropsFile.exists()) signingProps.load(signingPropsFile.inputStream())
 
 spotless {
-    ratchetFrom("2.17.4")
+    ratchetFrom("2.21.0")
     java {
         target("**/*.java")
         googleJavaFormat().aosp().reflowLongStrings()
@@ -28,33 +28,41 @@ spotless {
 }
 
 // ---- Release version — edit here ----
-val baseVersionCode = 42195
+val baseVersionCode = 43002
+val appVersion = "1.16.1+2.20.0"
+
+base {
+    archivesName.set("Impulse")
+}
 
 @Suppress("DEPRECATION")
 android {
     namespace = "eu.siacs.conversations"
     compileSdk = 37
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     defaultConfig {
-        minSdk = 33
+        minSdk = 26
         targetSdk = 36
         versionCode = baseVersionCode
-        versionName = "1.7.3+2.20.0"
+        versionName = appVersion
         applicationId = "com.dimax.impulse"
         resValue("string", "applicationId", applicationId!!)
         val appName = "Impulse"
         buildConfigField("String", "APP_NAME", "\"$appName\"")
-        base {
-            archivesName.set("Impulse")
-        }
     }
 
     splits {
         abi {
-            isUniversalApk = true
+            // GitHub distribution targets current physical Android devices. The previous
+            // workflow already published only ARM64, so this removes unused split packaging
+            // without stranding a published arm32/x86 updater path.
+            isUniversalApk = false
             isEnable = true
             reset()
-            //noinspection ChromeOsAbiSupport
             include(*abiCodes.keys.toTypedArray())
         }
     }
@@ -81,7 +89,6 @@ android {
         }
         create("free") {
             dimension = "distribution"
-            versionNameSuffix = "+free"
         }
     }
 
@@ -143,6 +150,7 @@ afterEvaluate {
     }
 }
 
+@Suppress("UnstableApiUsage")
 androidComponents {
     onVariants { variant ->
         variant.outputs.forEach { output ->
@@ -171,14 +179,32 @@ dependencies {
 
     val composeBom = platform("androidx.compose:compose-bom:2026.05.01")
     implementation(composeBom)
-    androidTestImplementation(composeBom)
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.05.01"))
     // Override BOM's stable material3:1.4.0 with the latest alpha to get full M3 Expressive APIs
-    implementation("androidx.compose.material3:material3:1.5.0-alpha20")
+    implementation("androidx.compose.material3:material3:1.5.0-alpha21")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     implementation("androidx.activity:activity-compose:1.10.1")
+    // Compose UI (pulled in at 1.12 alpha by material3 1.5.0-alpha) routes back gestures through
+    // androidx.navigationevent, which it resolves to 1.1.0 -- and 1.1.x throws "This input is not
+    // added to any dispatcher" (IllegalStateException, crash on Xiaomi/HyperOS) when the platform's
+    // back-progress animator delivers a frame to an input that was just removed. Fixed in 1.2.0-alpha01
+    // ("ignore navigation events dispatched to disconnected inputs"); pin the newest so Gradle's
+    // highest-wins resolution lifts the transitive 1.1.0. Drop once Compose itself depends on >= 1.2.
+    implementation("androidx.navigationevent:navigationevent:1.2.0-rc01")
+    implementation("androidx.lifecycle:lifecycle-process:2.9.2")
+    // Pinch-zoom + pan for the full-screen media viewer. Plain "zoomable" artifact (not
+    // "zoomable-image-coil") since this app decodes bitmaps itself and has no image loader.
+    implementation("me.saket.telephoto:zoomable:1.0.0-alpha02")
+    // "Liquid glass" experiment (feature flag, see ui/LiquidGlass.kt): blurring, refracting backdrop
+    // effects for Compose. The 1.0.x line is the Android-only Compose build; 2.x is Compose
+    // Multiplatform and pulls in the JetBrains Compose runtime. Its minSdk is 21; the effects need
+    // Android 12 (blur) / 13 (refraction), which the code checks at runtime.
+    implementation("io.github.kyant0:backdrop:1.0.6")
+    // A real 2D physics engine for the Glass lab (rigid bodies: stacking, rotation, throwing).
+    implementation("org.jbox2d:jbox2d-library:2.2.1.1")
 
     annotationProcessor("org.immutables:value:2.12.1")
     implementation("org.immutables:value-annotations:2.12.1")
@@ -189,7 +215,6 @@ dependencies {
     implementation("androidx.concurrent:concurrent-futures:1.3.0")
     implementation("androidx.documentfile:documentfile:1.1.0")
     implementation("androidx.emoji2:emoji2:1.6.0")
-    add("freeImplementation", "androidx.emoji2:emoji2-bundled:1.6.0")
     implementation("androidx.emoji2:emoji2-emojipicker:1.6.0")
     implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("androidx.heifwriter:heifwriter:1.1.0")
@@ -198,17 +223,19 @@ dependencies {
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.2.0")
     implementation("androidx.viewpager:viewpager:1.1.0")
     implementation("androidx.work:work-runtime:2.11.2")
+    // Compile against the Room superclass of WorkManager’s work database for pending reminders.
+    implementation("androidx.room:room-runtime:2.7.0")
     implementation("com.github.open-keychain.open-keychain:openpgp-api:v5.7.1")
     implementation("com.google.android.material:material:1.14.0")
     implementation("com.google.guava:guava:33.6.0-android")
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta5")
     implementation("com.google.zxing:core:3.5.4")
-    implementation("com.leinardi.android:speed-dial:3.3.0")
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
     implementation("com.squareup.retrofit2:converter-gson:3.0.0")
     implementation("com.squareup.retrofit2:retrofit:3.0.0")
     implementation("com.vanniktech:android-image-cropper:4.7.0")
     implementation("im.conversations.webrtc:webrtc-android:129.0.0")
+    implementation("androidx.core:core-telecom:1.0.0")
     implementation("io.deepmedia.community:transcoder-android:0.11.2")
     implementation("me.leolin:ShortcutBadger:1.1.22@aar")
     //noinspection NewerVersionAvailable

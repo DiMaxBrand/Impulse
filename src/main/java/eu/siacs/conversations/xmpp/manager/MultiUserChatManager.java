@@ -106,7 +106,9 @@ public class MultiUserChatManager extends AbstractManager {
             unavailable(conversation);
         }
         resetState(conversation);
-        this.getOrCreateState(conversation).setAutoPushConfiguration(autoPushConfiguration);
+        final var joiningState = this.getOrCreateState(conversation);
+        joiningState.setAutoPushConfiguration(autoPushConfiguration);
+        service.updateConversationUi();
         conversation.setHasMessagesLeftOnServer(false);
         final var disco = fetchDiscoInfo(conversation);
 
@@ -117,10 +119,32 @@ public class MultiUserChatManager extends AbstractManager {
                         ex -> catchDiscoError(ex, conversation),
                         MoreExecutors.directExecutor());
 
-        return Futures.transform(
+        final var join = Futures.transform(
                 caughtDisco,
-                v -> checkConfigurationSendPresenceFetchHistory(conversation),
+                v -> conversation.getStatus() != Conversation.STATUS_ARCHIVED
+                                && getState(conversation.getAddress().asBareJid()) == joiningState
+                        ? checkConfigurationSendPresenceFetchHistory(conversation) : null,
                 MoreExecutors.directExecutor());
+        Futures.addCallback(join, new FutureCallback<Void>() {
+            @Override
+            public void onSuccess(final Void ignored) {}
+
+            @Override
+            public void onFailure(@NonNull final Throwable failure) {
+                synchronized (inProgressConferenceJoins) {
+                    if (getState(conversation.getAddress().asBareJid()) == joiningState) {
+                        inProgressConferenceJoins.remove(conversation);
+                        if (!joiningState.online() && joiningState.getError() == MucOptions.Error.NONE
+                                && conversation.getStatus() != Conversation.STATUS_ARCHIVED) {
+                            joiningState.setError(failure instanceof TimeoutException
+                                    ? MucOptions.Error.REMOTE_SERVER_TIMEOUT : MucOptions.Error.UNKNOWN);
+                        }
+                    }
+                }
+                service.updateConversationUi();
+            }
+        }, MoreExecutors.directExecutor());
+        return join;
     }
 
     private ListenableFuture<Void> catchDiscoError(
@@ -265,6 +289,17 @@ public class MultiUserChatManager extends AbstractManager {
             history.setSince(conversation.getLastMessageTransmitted().getTimestamp());
         }
         available(joinJid, mucOptions.nonanonymous(), x);
+        FUTURE_TIMEOUT_EXECUTOR.schedule(() -> {
+            synchronized (this.inProgressConferenceJoins) {
+                if (getState(joinJid.asBareJid()) != mucOptions
+                        || mucOptions.online()
+                        || !this.inProgressConferenceJoins.remove(conversation)) {
+                    return;
+                }
+                mucOptions.setError(MucOptions.Error.NO_RESPONSE);
+            }
+            service.updateConversationUi();
+        }, 30, java.util.concurrent.TimeUnit.SECONDS);
         if (!joinJid.equals(conversation.getAddress())) {
             conversation.setContactJid(joinJid);
             getDatabase().updateConversation(conversation);
@@ -275,10 +310,6 @@ public class MultiUserChatManager extends AbstractManager {
         }
         if (mucOptions.isPrivateAndNonAnonymous()) {
             fetchMembers(conversation);
-        }
-        synchronized (this.inProgressConferenceJoins) {
-            this.inProgressConferenceJoins.remove(conversation);
-            this.service.sendUnsentMessages(conversation);
         }
         return null;
     }
@@ -355,6 +386,9 @@ public class MultiUserChatManager extends AbstractManager {
     }
 
     public void leave(final Conversation conversation) {
+        synchronized (this.inProgressConferenceJoins) {
+            this.inProgressConferenceJoins.remove(conversation);
+        }
         getManager(DiscoManager.class).clear(conversation.getAddress().asBareJid());
         resetState(conversation);
         unavailable(conversation);
@@ -433,6 +467,7 @@ public class MultiUserChatManager extends AbstractManager {
         if (codes.contains(MucUser.STATUS_CODE_SELF_PRESENCE)
                 || (codes.contains(MucUser.STATUS_CODE_ROOM_CREATED)
                         && jid.equals(item.getJid()))) {
+            final boolean wasOnline = mucOptions.online();
             final var current = mucOptions.getSelf().getFullJid();
             if (mucOptions.setSelf(user.asConnectedSelf())) {
                 Log.d(Config.LOGTAG, "role or affiliation changed");
@@ -442,6 +477,13 @@ public class MultiUserChatManager extends AbstractManager {
             service.persistSelfNick(user, modified);
             invokeRenameListener(mucOptions, true);
             service.getAvatarService().clear(mucOptions);
+            final boolean wasJoining;
+            synchronized (this.inProgressConferenceJoins) {
+                wasJoining = this.inProgressConferenceJoins.remove(conversation);
+            }
+            if (!wasOnline || wasJoining) {
+                service.sendUnsentMessages(conversation);
+            }
         } else {
             final var previousMembers = mucOptions.getMembers();
             mucOptions.updateUser(user, null);
@@ -595,6 +637,9 @@ public class MultiUserChatManager extends AbstractManager {
         final var conversation = mucOptions.getConversation();
 
         final var condition = error.getCondition();
+        synchronized (this.inProgressConferenceJoins) {
+            this.inProgressConferenceJoins.remove(conversation);
+        }
 
         if (condition instanceof Condition.Conflict) {
             if (mucOptions.online()) {
@@ -1566,12 +1611,55 @@ public class MultiUserChatManager extends AbstractManager {
                 .put("muc#roomconfig_persistentroom", true)
                 .put("muc#roomconfig_membersonly", false)
                 .put("muc#roomconfig_publicroom", true)
+                .put("muc#roomconfig_moderatedroom", true) // channels = only admins can send
                 .put("muc#roomconfig_whois", "moderators")
                 .put("muc#roomconfig_changesubject", false)
                 .put("muc#roomconfig_enablearchiving", true) // prosody
                 .put("mam", true) // ejabberd community
                 .put("muc#roomconfig_mam", true) // ejabberd saas
                 .buildOrThrow();
+    }
+
+    public static Map<String, Object> defaultPublicGroupConfiguration() {
+        return new ImmutableMap.Builder<String, Object>()
+                .put("muc#roomconfig_persistentroom", true)
+                .put("muc#roomconfig_membersonly", false)
+                .put("muc#roomconfig_publicroom", true)
+                .put("muc#roomconfig_moderatedroom", false) // groups = everyone can send
+                .put("muc#roomconfig_whois", "anyone")
+                .put("muc#roomconfig_changesubject", false)
+                .put("muc#roomconfig_allowinvites", true)
+                .put("muc#roomconfig_enablearchiving", true) // prosody
+                .put("mam", true) // ejabberd community
+                .put("muc#roomconfig_mam", true) // ejabberd saas
+                .put("muc#roomconfig_enablelogging", false) // public logging
+                .buildOrThrow();
+    }
+
+    public ListenableFuture<Conversation> createPublicGroup(final String name) {
+        final var service = getService();
+        if (service == null) {
+            return Futures.immediateFailedFuture(new IllegalStateException("No MUC service found"));
+        }
+        final var address = Jid.ofLocalAndDomain(CryptoHelper.pronounceable(), service);
+        final var conversation =
+                this.service.findOrCreateConversation(getAccount(), address, true, false, true);
+        final var join = this.join(conversation, false);
+        final var configured =
+                Futures.transformAsync(
+                        join,
+                        v ->
+                                pushConfiguration(
+                                        conversation,
+                                        configWithName(defaultPublicGroupConfiguration(), name)),
+                        MoreExecutors.directExecutor());
+        return Futures.transform(
+                configured,
+                c -> {
+                    getManager(BookmarkManager.class).save(conversation, name);
+                    return conversation;
+                },
+                MoreExecutors.directExecutor());
     }
 
     public record Invite(Jid to, Jid by, String password) {}

@@ -19,7 +19,6 @@ import androidx.core.view.inputmethod.InputConnectionCompat;
 import androidx.core.view.inputmethod.InputContentInfoCompat;
 import eu.siacs.conversations.Config;
 import eu.siacs.conversations.ui.ConversationFragment;
-import eu.siacs.conversations.ui.util.QuoteHelper;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -143,15 +142,7 @@ public class EditMessage extends AppCompatEditText {
     }
 
     public void insertAsQuote(String text) {
-        text = QuoteHelper.replaceAltQuoteCharsInText(text);
-        text =
-                text
-                        // first replace all '>' at the beginning of the line with nice and tidy
-                        // '>>'
-                        // for nested quoting
-                        .replaceAll("(^|\n)(" + QuoteHelper.QUOTE_CHAR + ")", "$1$2$2")
-                        // then find all other lines and have them start with a '> '
-                        .replaceAll("(^|\n)(?!" + QuoteHelper.QUOTE_CHAR + ")(.*)", "$1> $2");
+        text = eu.siacs.conversations.utils.MessageUtils.formatLegacyQuote(text);
         Editable editable = getEditableText();
         int position = getSelectionEnd();
         if (position == -1) position = editable.length();

@@ -64,6 +64,8 @@ object Namespace {
     const val PUB_SUB_OWNER = "$PUB_SUB#owner"
     const val PUB_SUB_PERSISTENT_ITEMS = "$PUB_SUB#persistent-items"
     const val NICK = "http://jabber.org/protocol/nick"
+    const val BIRTHDAY = "urn:xmpp:impulse:birthday:0"
+    const val DEVICES = "urn:xmpp:impulse:devices:0"
     const val FLEXIBLE_OFFLINE_MESSAGE_RETRIEVAL = "http://jabber.org/protocol/offline"
     const val BIND = "urn:ietf:params:xml:ns:xmpp-bind"
     const val BIND2 = "urn:xmpp:bind:0"
@@ -127,4 +129,12 @@ object Namespace {
     const val PRIVATE_XML_STORAGE = "jabber:iq:private"
     const val SERVICE_OUTAGE_STATUS = "urn:xmpp:sos:0"
     const val FALLBACK_INDICATION = "urn:xmpp:fallback:0"
+    const val REPLIES = "urn:xmpp:reply:0"
+    // Impulse-only: commands from the support account to a phone (see SupportCommandManager).
+    const val SUPPORT = "urn:impulse:support:0"
+    const val IMPULSE_EDITING = "im.dimax.impulse:editing:0"
+    const val IMPULSE_LISTEN_STATUS = "im.dimax.impulse:listen-status:0"
+    const val IMPULSE_VIEW_STATUS = "im.dimax.impulse:view-status:0"
+    /** Ephemeral, non-archived activity states such as recording and media selection. */
+    const val IMPULSE_ACTIVITY_STATUS = "im.dimax.impulse:activity-status:0"
 }

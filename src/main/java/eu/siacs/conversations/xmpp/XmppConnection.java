@@ -501,8 +501,9 @@ public class XmppConnection implements Runnable {
                         } else {
                             timeout = Config.SOCKET_TIMEOUT_LOW;
                         }
-                        localSocket.connect(addr, timeout);
-                        localSocket.setSoTimeout(timeout);
+                        final int scaledTimeout = timeout * mXmppConnectionService.timeoutFactor();
+                        localSocket.connect(addr, scaledTimeout);
+                        localSocket.setSoTimeout(scaledTimeout);
                         if (features.encryptionEnabled) {
                             localSocket = upgradeSocketToTls(localSocket);
                         }
@@ -2238,7 +2239,8 @@ public class XmppConnection implements Runnable {
         mWaitForDisco.set(waitForDisco);
         this.lastDiscoStarted = SystemClock.elapsedRealtime();
         mXmppConnectionService.scheduleWakeUpCall(
-                Config.CONNECT_DISCO_TIMEOUT * 1000L, account.getUuid().hashCode());
+                Config.CONNECT_DISCO_TIMEOUT * 1000L * mXmppConnectionService.timeoutFactor(),
+                account.getUuid().hashCode());
 
         final var nodeHash = streamFeatures.getCapabilities();
         final var serverInfoFuture =
@@ -2363,6 +2365,9 @@ public class XmppConnection implements Runnable {
         this.changeStatusToOnline();
     }
 
+    /** How long the connection must hold before the extras are fetched in weak connection mode. */
+    private static final long WEAK_CONNECTION_DEFER_MS = 20_000L;
+
     private void enableAdvancedStreamFeatures() {
         final var blockingManager = getManager(BlockingManager.class);
         if (blockingManager.hasFeature()) {
@@ -2372,18 +2377,41 @@ public class XmppConnection implements Runnable {
                 advancedStreamFeaturesLoadedListeners) {
             listener.onAdvancedStreamFeaturesAvailable(account);
         }
-        final var carbonsManager = getManager(CarbonsManager.class);
-        if (carbonsManager.hasFeature() && !carbonsManager.isEnabled()) {
-            carbonsManager.enable();
-        }
-        final var discoManager = getManager(DiscoManager.class);
-        if (discoManager.hasServerCommands()) {
-            discoManager.fetchServerCommands();
-        }
+        // The rest is not needed to send and receive messages. On a weak link (weak connection mode) it
+        // waits until the connection has held for a while, so messages go first: sending is
+        // already done from the queue, receiving needs only presence, and history catch-up, carbons
+        // and device sync come after.
+        final Runnable rest =
+                () -> {
+                    final var carbonsManager = getManager(CarbonsManager.class);
+                    if (carbonsManager.hasFeature() && !carbonsManager.isEnabled()) {
+                        carbonsManager.enable();
+                    }
+                    final var discoManager = getManager(DiscoManager.class);
+                    if (discoManager.hasServerCommands()) {
+                        discoManager.fetchServerCommands();
+                    }
 
-        final var messageArchiveManager = getManager(MessageArchiveManager.class);
-        if (messageArchiveManager.hasFeature()) {
-            messageArchiveManager.catchup();
+                    final var messageArchiveManager = getManager(MessageArchiveManager.class);
+                    if (messageArchiveManager.hasFeature()) {
+                        messageArchiveManager.catchup();
+                    }
+                    getManager(eu.siacs.conversations.xmpp.manager.DevicesManager.class).sync();
+                };
+        if (mXmppConnectionService.isWeakConnectionModeActive()) {
+            final long session = getLastSessionEstablished();
+            Log.d(Config.LOGTAG, account.getJid().asBareJid() + ": weak connection mode, deferring catch-up");
+            new android.os.Handler(android.os.Looper.getMainLooper())
+                    .postDelayed(
+                            () -> {
+                                if (account.getStatus() == Account.State.ONLINE
+                                        && session == getLastSessionEstablished()) {
+                                    rest.run();
+                                }
+                            },
+                            WEAK_CONNECTION_DEFER_MS);
+        } else {
+            rest.run();
         }
     }
 
@@ -2796,7 +2824,9 @@ public class XmppConnection implements Runnable {
         } else {
             final int additionalTime =
                     account.getLastErrorStatus() == Account.State.POLICY_VIOLATION ? 3 : 0;
-            interval = Math.min((int) (25 * Math.pow(1.3, (additionalTime + attempt))), 300);
+            // A weak connection (weak connection mode) is retried at least every minute: the link may come back at any moment.
+            final int cap = mXmppConnectionService.isWeakConnectionModeActive() ? 60 : 300;
+            interval = Math.min((int) (25 * Math.pow(1.3, (additionalTime + attempt))), cap);
         }
         final var connectionDuration = Ints.saturatedCast(getConnectionDuration() / 1000);
         return interval - connectionDuration;

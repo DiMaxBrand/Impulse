@@ -1,0 +1,26 @@
+// CI avoids Maven Central download redirects through GitHub's unavailable browser endpoint.
+// Versions and coordinates stay unchanged; Google's Maven Central mirror serves the same artifacts.
+allprojects {
+    repositories.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).configureEach { repository ->
+        if (repository.url.host in ['repo.maven.apache.org', 'repo1.maven.org']) {
+            repository.setUrl('https://maven-central.storage-download.googleapis.com/maven2')
+        }
+    }
+}
+
+// Resolve Spotless from its Maven Central artifact if the Plugin Portal is unavailable.
+beforeSettings { settings ->
+    settings.pluginManagement {
+        repositories {
+            maven {
+                url = uri('https://maven-central.storage-download.googleapis.com/maven2')
+                content { includeGroup('com.diffplug.spotless') }
+            }
+        }
+        resolutionStrategy.eachPlugin {
+            if (requested.id.id == 'com.diffplug.spotless') {
+                useModule("com.diffplug.spotless:spotless-plugin-gradle:${requested.version}")
+            }
+        }
+    }
+}

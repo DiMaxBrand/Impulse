@@ -102,6 +102,7 @@ public class RecordingActivity extends BaseActivity implements View.OnClickListe
     @Override
     public void onStart() {
         super.onStart();
+        this.binding.shareButton.setEnabled(false);
         if (!startRecording()) {
             this.binding.shareButton.setEnabled(false);
             this.binding.timer.setTextAppearance(
@@ -169,7 +170,6 @@ public class RecordingActivity extends BaseActivity implements View.OnClickListe
     protected void stopRecording(final boolean saveFile) {
         try {
             mRecorder.stop();
-            mRecorder.release();
             if (stopwatch.isRunning()) {
                 stopwatch.stop();
             }
@@ -180,6 +180,9 @@ public class RecordingActivity extends BaseActivity implements View.OnClickListe
                 return;
             }
         } finally {
+            if (mRecorder != null) {
+                mRecorder.release();
+            }
             mRecorder = null;
         }
         if (!saveFile && mOutputFile != null) {
@@ -261,6 +264,7 @@ public class RecordingActivity extends BaseActivity implements View.OnClickListe
     }
 
     private void tick() {
+        this.binding.shareButton.setEnabled(VoiceRecordingPolicy.canSend(stopwatch.elapsed(TimeUnit.MILLISECONDS)));
         this.binding.timer.setText(
                 TimeFrameUtils.formatElapsedTime(stopwatch.elapsed(TimeUnit.MILLISECONDS), true));
     }
@@ -273,6 +277,10 @@ public class RecordingActivity extends BaseActivity implements View.OnClickListe
             setResult(RESULT_CANCELED);
             finish();
         } else if (view.getId() == R.id.share_button) {
+            // Decide at the tap, before the delayed stop adds another 500 ms.
+            if (stopwatch == null || !VoiceRecordingPolicy.canSend(stopwatch.elapsed(TimeUnit.MILLISECONDS))) {
+                return;
+            }
             this.binding.timer.setOnClickListener(null);
             this.binding.shareButton.setEnabled(false);
             this.binding.shareButton.setText(R.string.please_wait);

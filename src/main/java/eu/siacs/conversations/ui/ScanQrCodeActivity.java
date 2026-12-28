@@ -190,6 +190,7 @@ public final class ScanQrCodeActivity extends AppCompatActivity
         cameraThread = new HandlerThread("cameraThread", Process.THREAD_PRIORITY_BACKGROUND);
         cameraThread.start();
         cameraHandler = new Handler(cameraThread.getLooper());
+
     }
 
     @Override
@@ -248,13 +249,6 @@ public final class ScanQrCodeActivity extends AppCompatActivity
     }
 
     @Override
-    public void onBackPressed() {
-        scannerView.setVisibility(View.GONE);
-        setResult(RESULT_CANCELED);
-        postFinish();
-    }
-
-    @Override
     public boolean onKeyDown(final int keyCode, final KeyEvent event) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_FOCUS:
@@ -272,6 +266,9 @@ public final class ScanQrCodeActivity extends AppCompatActivity
     }
 
     public void handleResult(final Result scanResult) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
         vibrator.vibrate(VIBRATE_DURATION);
 
         scannerView.setIsResult(true);

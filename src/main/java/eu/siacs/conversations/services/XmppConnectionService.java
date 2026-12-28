@@ -25,7 +25,9 @@ import android.net.Uri;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.Messenger;
 import android.os.PowerManager;
 import android.os.PowerManager.WakeLock;
@@ -39,6 +41,9 @@ import android.util.Pair;
 import androidx.annotation.NonNull;
 import androidx.core.app.RemoteInput;
 import androidx.core.content.ContextCompat;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.LifecycleOwner;
+import androidx.lifecycle.ProcessLifecycleOwner;
 import com.google.common.base.Objects;
 import com.google.common.base.Optional;
 import com.google.common.base.Strings;
@@ -56,7 +61,10 @@ import de.gultsch.common.MiniUri;
 import eu.siacs.conversations.AppSettings;
 import eu.siacs.conversations.Config;
 import eu.siacs.conversations.Conversations;
+import eu.siacs.conversations.WeakConnectionMode;
+import eu.siacs.conversations.FeatureFlag;
 import eu.siacs.conversations.R;
+import eu.siacs.conversations.android.Device;
 import eu.siacs.conversations.android.JabberIdContact;
 import eu.siacs.conversations.crypto.OmemoSetting;
 import eu.siacs.conversations.crypto.PgpDecryptionService;
@@ -91,6 +99,7 @@ import eu.siacs.conversations.utils.AccountUtils;
 import eu.siacs.conversations.utils.Compatibility;
 import eu.siacs.conversations.utils.ConversationsFileObserver;
 import eu.siacs.conversations.utils.CryptoHelper;
+import eu.siacs.conversations.utils.FeatureFlagPreferences;
 import eu.siacs.conversations.utils.MimeUtils;
 import eu.siacs.conversations.utils.NetworkManager;
 import eu.siacs.conversations.utils.PhoneHelper;
@@ -147,9 +156,11 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
@@ -258,6 +269,10 @@ public class XmppConnectionService extends Service {
     private int unreadCount = -1;
 
     // Ui callback listeners
+    // messageId → true while a remote peer is actively editing that message
+    public final ConcurrentHashMap<String, Boolean> remoteEditingIndicators =
+            new ConcurrentHashMap<>();
+
     private final Set<OnConversationUpdate> mOnConversationUpdates =
             Collections.newSetFromMap(new WeakHashMap<OnConversationUpdate, Boolean>());
     private final Set<OnShowErrorToast> mOnShowErrorToasts =
@@ -291,6 +306,86 @@ public class XmppConnectionService extends Service {
     private final BroadcastReceiver mInternalRestrictedEventReceiver =
             new RestrictedEventReceiver(List.of(TorServiceUtils.ACTION_STATUS));
     private final BroadcastReceiver mInternalScreenEventReceiver = new InternalEventReceiver();
+
+    // "Away when app is exited": tracks whether the grace period (see
+    // Config.AWAY_ON_APP_EXIT_GRACE_PERIOD_MILLIS) has elapsed since the app was last
+    // backgrounded, without it coming back to the foreground in the meantime. Read from the
+    // XMPP connection thread (PresenceManager.getTargetPresence()), written from the main
+    // thread (ProcessLifecycleOwner callbacks below) — volatile covers that handoff since it's
+    // only ever a plain flag read/write, no compound operations.
+    private volatile boolean awayDueToAppExit = false;
+    private final Handler mAppExitAwayHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mAppExitAwayRunnable =
+            () -> {
+                awayDueToAppExit = true;
+                if (appSettings.isAwayWhenAppExited() && appSettings.isAutomaticAvailability()) {
+                    refreshAllPresences();
+                }
+            };
+
+    private final DefaultLifecycleObserver mProcessLifecycleObserver =
+            new DefaultLifecycleObserver() {
+                @Override
+                public void onStop(final LifecycleOwner owner) {
+                    if (appSettings.isAwayWhenAppExited()) {
+                        mAppExitAwayHandler.postDelayed(
+                                mAppExitAwayRunnable, Config.AWAY_ON_APP_EXIT_GRACE_PERIOD_MILLIS);
+                    }
+                }
+
+                @Override
+                public void onStart(final LifecycleOwner owner) {
+                    mAppExitAwayHandler.removeCallbacks(mAppExitAwayRunnable);
+                    if (awayDueToAppExit) {
+                        awayDueToAppExit = false;
+                        refreshAllPresences();
+                    }
+                    // Resolves any pending video view-status timers as "viewed" -- see
+                    // ViewStatusManager.onAppForegrounded's own doc.
+                    eu.siacs.conversations.ui.ViewStatusManager.onAppForegrounded();
+                }
+            };
+
+    public boolean isAwayDueToAppExit() {
+        return awayDueToAppExit;
+    }
+
+    // Timestamp of when AWAY (from either trigger — screen lock or app exit) most recently
+    // started continuously, or 0 if not currently away. Recomputed on every refreshAllPresences()
+    // call, which already happens at exactly the moments this needs to change (screen on/off,
+    // app-exit grace period elapsing, app returning to foreground) — see the call sites of
+    // refreshAllPresences() elsewhere in this file.
+    private volatile long awaySinceMillis = 0L;
+    private final Handler mExtendedAwayHandler = new Handler(Looper.getMainLooper());
+    // Just re-triggers a presence refresh — recomputeAwaySince() + getTargetPresence() do the
+    // actual escalation once this fires. Needed because nothing else calls refreshAllPresences()
+    // while continuously away with no other event happening (e.g. the screen staying locked
+    // overnight) — without a proactively scheduled check, the threshold would only ever get
+    // noticed by the NEXT unrelated trigger, which for an overnight lock is "waking up and
+    // unlocking," by which point AWAY has already cleared and XA never actually got sent.
+    private final Runnable mExtendedAwayRunnable = this::refreshAllPresences;
+
+    private void recomputeAwaySince() {
+        final boolean isAway =
+                (appSettings.isAwayWhenScreenLocked() && new Device(this).isScreenLocked())
+                        || (appSettings.isAwayWhenAppExited() && awayDueToAppExit);
+        if (isAway) {
+            if (awaySinceMillis == 0L) {
+                awaySinceMillis = System.currentTimeMillis();
+                mExtendedAwayHandler.postDelayed(
+                        mExtendedAwayRunnable, Config.EXTENDED_AWAY_THRESHOLD_MILLIS);
+            }
+        } else {
+            awaySinceMillis = 0L;
+            mExtendedAwayHandler.removeCallbacks(mExtendedAwayRunnable);
+        }
+    }
+
+    public boolean isExtendedAway() {
+        return awaySinceMillis != 0L
+                && (System.currentTimeMillis() - awaySinceMillis)
+                        >= Config.EXTENDED_AWAY_THRESHOLD_MILLIS;
+    }
 
     public boolean isInLowPingTimeoutMode(Account account) {
         synchronized (mLowPingTimeoutMode) {
@@ -357,6 +452,20 @@ public class XmppConnectionService extends Service {
 
     public ListenableFuture<Void> attachFileToConversation(
             final Conversation conversation, final Uri uri, final String type) {
+        return attachFileToConversation(conversation, uri, type, null);
+    }
+
+    public ListenableFuture<Void> attachFileToConversation(
+            final Conversation conversation,
+            final Uri uri,
+            final String type,
+            final String replyId) {
+        return attachFileToConversation(conversation, uri, type, replyId, null);
+    }
+
+    public ListenableFuture<Void> attachFileToConversation(
+            final Conversation conversation, final Uri uri, final String type,
+            final String replyId, final java.util.function.Consumer<Message> onPrepared) {
         final Message message;
         if (conversation.getNextEncryption() == Message.ENCRYPTION_PGP) {
             message = new Message(conversation, "", Message.ENCRYPTION_DECRYPTED);
@@ -367,9 +476,43 @@ public class XmppConnectionService extends Service {
             message.setCounterpart(conversation.getNextCounterpart());
             message.setType(Message.TYPE_FILE);
         }
-        final var future = submitAttachToConversation(uri, type, message);
+        if (replyId != null) message.setRepliedTo(replyId);
+        final AttachFileToConversationRunnable runnable =
+                new AttachFileToConversationRunnable(this, uri, type, message);
+        if (runnable.isVideoMessage()) {
+            final VideoCompressionConnection compressionConn = new VideoCompressionConnection();
+            runnable.setVideoCompressionConnection(compressionConn);
+            message.setStatus(Message.STATUS_WAITING);
+            conversation.add(message);
+            message.setTransferable(compressionConn);
+            updateConversationUi();
+            final ListenableFuture<Void> dbFuture =
+                    Futures.submit(
+                            () -> {
+                                databaseBackend.createMessage(message);
+                                return null;
+                            },
+                            mDatabaseWriterExecutor);
+            final ListenableFuture<Void> compressionFuture =
+                    Futures.transformAsync(
+                            dbFuture,
+                            v -> Futures.submit(runnable, VIDEO_COMPRESSION_EXECUTOR),
+                            MoreExecutors.directExecutor());
+            return Futures.transformAsync(
+                    compressionFuture,
+                    v -> encryptIfNeededAndResend(message),
+                    MoreExecutors.directExecutor());
+        }
+        final var future = Futures.submit(runnable, FILE_ATTACHMENT_EXECUTOR);
         return Futures.transformAsync(
-                future, v -> encryptIfNeededAndSend(message), MoreExecutors.directExecutor());
+                future, v -> {
+                    // A visual observer must never delay or prevent sending a prepared file.
+                    if (onPrepared != null) {
+                        try { onPrepared.accept(message); }
+                        catch (RuntimeException e) { Log.w(Config.LOGTAG, "Attachment observer failed", e); }
+                    }
+                    return encryptIfNeededAndSend(message);
+                }, MoreExecutors.directExecutor());
     }
 
     private ListenableFuture<Void> submitAttachToConversation(
@@ -385,9 +528,17 @@ public class XmppConnectionService extends Service {
 
     public ListenableFuture<Void> attachImageToConversation(
             final Conversation conversation, final Uri uri, final String type) {
+        return attachImageToConversation(conversation, uri, type, null);
+    }
+
+    public ListenableFuture<Void> attachImageToConversation(
+            final Conversation conversation,
+            final Uri uri,
+            final String type,
+            final String replyId) {
         final var messageUuid = FileBackend.getMessageUuid(this, uri);
         if (messageUuid.isPresent()) {
-            return attachFileToConversation(conversation, uri, type);
+            return attachFileToConversation(conversation, uri, type, replyId);
         }
         final String mimeType = MimeUtils.guessMimeTypeFromUriAndMime(this, uri, type);
         final String compressPictures = getCompressPicturesPreference();
@@ -399,7 +550,7 @@ public class XmppConnectionService extends Service {
                     Config.LOGTAG,
                     conversation.getAccount().getJid().asBareJid()
                             + ": not compressing picture. sending as file");
-            return attachFileToConversation(conversation, uri, mimeType);
+            return attachFileToConversation(conversation, uri, mimeType, replyId);
         }
         final Message message;
         if (conversation.getNextEncryption() == Message.ENCRYPTION_PGP) {
@@ -411,6 +562,7 @@ public class XmppConnectionService extends Service {
             message.setCounterpart(conversation.getNextCounterpart());
             message.setType(Message.TYPE_IMAGE);
         }
+        if (replyId != null) message.setRepliedTo(replyId);
         Log.d(Config.LOGTAG, "attachImage: type=" + message.getType());
         final var imageCopyFuture =
                 Futures.submit(
@@ -788,7 +940,7 @@ public class XmppConnectionService extends Service {
                                 "%s: send ping (action=%s,lowTimeout=%s,interval=%s)",
                                 account.getJid().asBareJid(), action, lowTimeout, delta));
                 scheduleWakeUpCall(
-                        lowTimeout ? Config.LOW_PING_TIMEOUT : Config.PING_TIMEOUT,
+                        (lowTimeout ? Config.LOW_PING_TIMEOUT : Config.PING_TIMEOUT) * timeoutFactor(),
                         account.getUuid().hashCode());
             }
         }
@@ -827,8 +979,8 @@ public class XmppConnectionService extends Service {
                                 - SystemClock.elapsedRealtime();
                 int pingTimeout =
                         mLowPingTimeoutMode.contains(account.getJid().asBareJid())
-                                ? Config.LOW_PING_TIMEOUT * 1000
-                                : Config.PING_TIMEOUT * 1000;
+                                ? Config.LOW_PING_TIMEOUT * 1000 * timeoutFactor()
+                                : Config.PING_TIMEOUT * 1000 * timeoutFactor();
                 long pingTimeoutIn = (lastSent + pingTimeout) - SystemClock.elapsedRealtime();
                 if (lastSent > lastReceived) {
                     if (pingTimeoutIn < 0) {
@@ -865,8 +1017,8 @@ public class XmppConnectionService extends Service {
         } else if (account.getStatus() == Account.State.CONNECTING) {
             final var connectionDuration = connection.getConnectionDuration();
             final var discoDuration = connection.getDiscoDuration();
-            final var connectionTimeout = Config.CONNECT_TIMEOUT * 1000L - connectionDuration;
-            final var discoTimeout = Config.CONNECT_DISCO_TIMEOUT * 1000L - discoDuration;
+            final var connectionTimeout = Config.CONNECT_TIMEOUT * 1000L * timeoutFactor() - connectionDuration;
+            final var discoTimeout = Config.CONNECT_DISCO_TIMEOUT * 1000L * timeoutFactor() - discoDuration;
             if (connectionTimeout < 0) {
                 connection.triggerConnectionTimeout();
             } else if (discoTimeout < 0) {
@@ -942,6 +1094,14 @@ public class XmppConnectionService extends Service {
     }
 
     public boolean isDataSaverDisabled() {
+        // Weak connection mode (a weak or failing connection, not about saving data: it applies on an
+        // unlimited plan too) reuses this exact gate rather than adding parallel checks in
+        // AvatarManager/HttpDownloadConnection/JingleFileTransferConnection: while it is active the
+        // optional traffic (new avatars, media auto-download) is held back, as if Android's Data
+        // Saver were on.
+        if (weakConnectionModeActive) {
+            return false;
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             return true;
         }
@@ -949,6 +1109,111 @@ public class XmppConnectionService extends Service {
         return !Compatibility.isActiveNetworkMetered(connectivityManager)
                 || Compatibility.getRestrictBackgroundStatus(connectivityManager)
                         == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED;
+    }
+
+    // Feature-flagged (FeatureFlag.WEAK_CONNECTION_MODE, default off) — see that flag's doc comment for
+    // the full rationale and what's explicitly out of scope for this first slice (MAM catch-up
+    // limiting, disabling carbons, longer timeouts — see TODO.md).
+    private volatile boolean weakConnectionModeActive = false;
+
+    // How long every account must be online, without a failing state in between, before weak connection
+    // mode turns itself off. Between two retries an account is "connecting", not failing, so
+    // without this the mode would drop out at every retry and the longer timeouts would never apply.
+    private static final long WEAK_CONNECTION_STABLE_MS = 45_000L;
+    private long weakConnectionHealthySince = 0;
+
+    {
+        WeakConnectionMode.setOnDismiss(
+                () -> {
+                    weakConnectionModeActive = false;
+                    WeakConnectionMode.publish(false);
+                });
+    }
+
+    public boolean isWeakConnectionModeActive() {
+        return weakConnectionModeActive;
+    }
+
+    /** 1 normally; how many times longer connection and ping timeouts are while weak connection mode is on. */
+    public int timeoutFactor() {
+        return weakConnectionModeActive ? 3 : 1;
+    }
+
+    private void setWeakConnectionMode(final boolean active) {
+        weakConnectionModeActive = active;
+        WeakConnectionMode.publish(active);
+    }
+
+    /**
+     * Re-evaluated on every account status change (see updateAccountUi()) rather than only on
+     * demand, so isDataSaverDisabled() above can stay a cheap volatile-field read instead of
+     * scanning every account's status on every avatar/download decision.
+     *
+     * Turns on when an account is stuck at SERVER_NOT_FOUND / CONNECTION_TIMEOUT. Turns off when
+     * every enabled account has been online for WEAK_CONNECTION_STABLE_MS, or when the user turns it off
+     * by hand (it then stays off until the connection has been healthy once).
+     */
+    private void refreshWeakConnectionMode() {
+        if (!new FeatureFlagPreferences(this).isEnabled(FeatureFlag.WEAK_CONNECTION_MODE)) {
+            weakConnectionHealthySince = 0;
+            WeakConnectionMode.setDismissed(false);
+            setWeakConnectionMode(false);
+            return;
+        }
+        if (new FeatureFlagPreferences(this).isEnabled(FeatureFlag.WEAK_CONNECTION_MODE_FORCED)) {
+            // For experiments: on whatever the connection does, until the user turns it off by hand.
+            weakConnectionHealthySince = 0;
+            if (!weakConnectionModeActive && !WeakConnectionMode.isDismissed()) {
+                setWeakConnectionMode(true);
+            }
+            return;
+        }
+        boolean failing = false;
+        boolean allOnline = true;
+        boolean any = false;
+        for (final Account account : getAccounts()) {
+            if (!account.isEnabled()) {
+                continue;
+            }
+            any = true;
+            final Account.State status = account.getStatus();
+            if (status == Account.State.SERVER_NOT_FOUND
+                    || status == Account.State.CONNECTION_TIMEOUT) {
+                failing = true;
+            }
+            if (status != Account.State.ONLINE) {
+                allOnline = false;
+            }
+        }
+        if (failing) {
+            weakConnectionHealthySince = 0;
+            if (!weakConnectionModeActive && !WeakConnectionMode.isDismissed()) {
+                setWeakConnectionMode(true);
+            }
+            return;
+        }
+        final boolean healthy = any && allOnline;
+        if (!weakConnectionModeActive) {
+            if (healthy) {
+                WeakConnectionMode.setDismissed(false);
+            }
+            return;
+        }
+        if (!healthy) {
+            weakConnectionHealthySince = 0;
+            return;
+        }
+        final long now = SystemClock.elapsedRealtime();
+        if (weakConnectionHealthySince == 0) {
+            weakConnectionHealthySince = now;
+        }
+        final long remaining = WEAK_CONNECTION_STABLE_MS - (now - weakConnectionHealthySince);
+        if (remaining <= 0) {
+            weakConnectionHealthySince = 0;
+            setWeakConnectionMode(false);
+        } else {
+            new Handler(Looper.getMainLooper()).postDelayed(this::refreshWeakConnectionMode, remaining + 50);
+        }
     }
 
     private ListenableFuture<Void> directReply(
@@ -1061,6 +1326,7 @@ public class XmppConnectionService extends Service {
             mNotificationService.initializeChannels();
         }
         mChannelDiscoveryService.initializeMuclumbusService();
+        scheduleAutoResend();
         mForceDuringOnCreate.set(Compatibility.twentySix());
         toggleForegroundService();
         this.destroyed = false;
@@ -1087,6 +1353,8 @@ public class XmppConnectionService extends Service {
         for (final var account : this.accounts) {
             account.setXmppConnection(new XmppConnection(account, this));
         }
+        // Whether a support address is among the accounts decides some feature flags' defaults.
+        eu.siacs.conversations.utils.SupportAccounts.refresh(this, this.accounts);
         final boolean hasEnabledAccounts = hasEnabledAccounts();
         toggleSetProfilePictureActivity(hasEnabledAccounts);
         reconfigurePushDistributor();
@@ -1141,6 +1409,7 @@ public class XmppConnectionService extends Service {
         toggleForegroundService();
         updateUnreadCountBadge();
         toggleScreenEventReceiver();
+        ProcessLifecycleOwner.get().getLifecycle().addObserver(mProcessLifecycleObserver);
         final IntentFilter systemBroadcastFilter = new IntentFilter();
         scheduleNextIdlePing();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -1172,6 +1441,8 @@ public class XmppConnectionService extends Service {
                     Log.d(Config.LOGTAG, "preference '" + key + "' has changed");
                     if (AppSettings.KEEP_FOREGROUND_SERVICE.equals(key)) {
                         toggleForegroundService();
+                    } else if (AppSettings.AUTO_RESEND_INTERVAL.equals(key)) {
+                        rescheduleAutoResend();
                     }
                 });
     }
@@ -1261,6 +1532,10 @@ public class XmppConnectionService extends Service {
         } catch (final RuntimeException e) {
             // ignored
         }
+        ProcessLifecycleOwner.get().getLifecycle().removeObserver(mProcessLifecycleObserver);
+        autoResendExecutor.shutdownNow();
+        mAppExitAwayHandler.removeCallbacks(mAppExitAwayRunnable);
+        mExtendedAwayHandler.removeCallbacks(mExtendedAwayRunnable);
         destroyed = false;
         fileObserver.stopWatching();
         internalPingExecutor.shutdown();
@@ -1297,15 +1572,40 @@ public class XmppConnectionService extends Service {
         toggleForegroundService(false);
     }
 
+    // Read by the nightly self-update from a WorkManager thread, which may run in a process where
+    // no service instance is handy: static and volatile. An update replaces the app, which would
+    // cut a call off, so it must never start during one -- or while a call is ringing.
+    private static volatile boolean callInProgress = false;
+    private static volatile long lastRingingMs = 0L;
+
+    public static void markRinging() {
+        lastRingingMs = System.currentTimeMillis();
+    }
+
+    public static boolean isCallBusy() {
+        return callInProgress || System.currentTimeMillis() - lastRingingMs < 90_000L;
+    }
+
     public void setOngoingCall(
             AbstractJingleConnection.Id id, Set<Media> media, final boolean reconnecting) {
+        callInProgress = true;
         ongoingCall.set(new OngoingCall(id, media, reconnecting));
         toggleForegroundService(false);
     }
 
     public void removeOngoingCall() {
+        callInProgress = false;
         ongoingCall.set(null);
         toggleForegroundService(false);
+    }
+
+    public void removeOngoingCall(final String sessionId) {
+        final var current = ongoingCall.get();
+        if (current != null && current.id.sessionId.equals(sessionId)
+                && ongoingCall.compareAndSet(current, null)) {
+            callInProgress = false;
+            toggleForegroundService(false);
+        }
     }
 
     private void toggleForegroundService(final boolean force) {
@@ -1573,6 +1873,16 @@ public class XmppConnectionService extends Service {
                 MoreExecutors.directExecutor());
     }
 
+    private ListenableFuture<Void> encryptIfNeededAndResend(final Message message) {
+        return Futures.transform(
+                PgpEngine.encryptIfNeeded(getPgpEngine(), message),
+                v -> {
+                    resendMessage(message, false);
+                    return null;
+                },
+                MoreExecutors.directExecutor());
+    }
+
     public void sendMessage(final Message message) {
         sendMessage(message, false, false, false);
     }
@@ -1618,12 +1928,12 @@ public class XmppConnectionService extends Service {
             }
         }
 
-        final boolean inProgressJoin =
-                account.getXmppConnection()
-                        .getManager(MultiUserChatManager.class)
-                        .isJoinInProgress(conversation);
+        final var roomManager = account.getXmppConnection().getManager(MultiUserChatManager.class);
+        final boolean roomReady = conversation.getMode() != Conversation.MODE_MULTI
+                || (!roomManager.isJoinInProgress(conversation)
+                        && roomManager.getOrCreateState(conversation).online());
 
-        if (account.isOnlineAndConnected() && !inProgressJoin) {
+        if (account.isOnlineAndConnected() && roomReady) {
             switch (message.getEncryption()) {
                 case Message.ENCRYPTION_NONE:
                     if (message.needsUploading()) {
@@ -1758,7 +2068,179 @@ public class XmppConnectionService extends Service {
         }
     }
 
+    // ---- Automatic resend of failed text messages -----------------------------------------------
+    // A message can sit in STATUS_SEND_FAILED while the connection itself is fine (a server
+    // hiccup, a stream drop that failed what was in flight). Every 5 minutes, for each account
+    // that is online, such messages are sent again by themselves -- keeping their original
+    // timestamp, so they stay in their place in the chat -- at most AUTO_RESEND_MAX_ATTEMPTS
+    // times each. Text, attachments (as long as the file is still there) and every encryption
+    // mode are retried; a deliberate cancel is never undone, and errors that a retry cannot fix
+    // (see AUTO_RESEND_PERMANENT_ERRORS) are left to the user. The interval is a setting
+    // (Settings > Connection), 0 = off.
+    private static final long AUTO_RESEND_FALLBACK_POLL_MINUTES = 5;
+    private static final int AUTO_RESEND_MAX_ATTEMPTS = 6;
+    private static final long AUTO_RESEND_MAX_AGE_MS = TimeUnit.HOURS.toMillis(24);
+    private static final String[] AUTO_RESEND_PERMANENT_ERRORS = {
+        "forbidden",
+        "item-not-found",
+        "policy-violation",
+        "not-acceptable",
+        "not-authorized",
+        "bad-request",
+        "gone",
+        "remote-server-not-found",
+        "registration-required",
+        "subscription-required",
+    };
+    private final Map<String, Integer> autoResendAttempts = new ConcurrentHashMap<>();
+    private final ScheduledExecutorService autoResendExecutor =
+            Executors.newSingleThreadScheduledExecutor();
+
+    private final AtomicInteger autoResendGeneration = new AtomicInteger();
+    private volatile java.util.concurrent.ScheduledFuture<?> autoResendFuture;
+
+    private void scheduleAutoResend() {
+        scheduleAutoResend(autoResendGeneration.incrementAndGet());
+    }
+
+    /** Re-arms the loop when the interval setting changes (the old chain stops by itself). */
+    private void rescheduleAutoResend() {
+        final java.util.concurrent.ScheduledFuture<?> old = this.autoResendFuture;
+        if (old != null) {
+            old.cancel(false);
+        }
+        scheduleAutoResend();
+    }
+
+    private void scheduleAutoResend(final int generation) {
+        if (autoResendExecutor.isShutdown()) {
+            return;
+        }
+        final long minutes = new AppSettings(this).getAutoResendIntervalMinutes();
+        try {
+            this.autoResendFuture =
+                    autoResendExecutor.schedule(
+                            () -> {
+                                try {
+                                    if (minutes > 0 && generation == autoResendGeneration.get()) {
+                                        autoResendTick();
+                                    }
+                                } catch (final RuntimeException e) {
+                                    Log.w(Config.LOGTAG, "automatic resend tick failed", e);
+                                } finally {
+                                    if (generation == autoResendGeneration.get()) {
+                                        scheduleAutoResend(generation);
+                                    }
+                                }
+                            },
+                            minutes > 0 ? minutes : AUTO_RESEND_FALLBACK_POLL_MINUTES,
+                            TimeUnit.MINUTES);
+        } catch (final RejectedExecutionException e) {
+            Log.d(Config.LOGTAG, "automatic resend not rescheduled: executor is gone");
+        }
+    }
+
+    private static boolean isTransientSendError(final String error) {
+        if (error == null || error.isBlank()) {
+            return true;
+        }
+        if (Message.ERROR_MESSAGE_CANCELLED.equals(error)
+                || Message.ERROR_CAPTION_PHOTOS.equals(error)
+                || Message.ERROR_CAPTION_PHOTO.equals(error)) {
+            return false;
+        }
+        final String lower = error.toLowerCase(Locale.ROOT);
+        for (final String permanent : AUTO_RESEND_PERMANENT_ERRORS) {
+            if (lower.contains(permanent)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void autoResendTick() {
+        final long now = System.currentTimeMillis();
+        final List<Conversation> snapshot;
+        synchronized (this.conversations) {
+            snapshot = new ArrayList<>(this.conversations);
+        }
+        for (final Conversation conversation : snapshot) {
+            final Account account = conversation.getAccount();
+            if (account == null || account.getStatus() != Account.State.ONLINE) {
+                continue;
+            }
+            conversation.findFailedMessages(
+                    message -> {
+                        final int type = message.getType();
+                        if ((type != Message.TYPE_TEXT
+                                        && type != Message.TYPE_IMAGE
+                                        && type != Message.TYPE_FILE
+                                        && type != Message.TYPE_PRIVATE
+                                        && type != Message.TYPE_PRIVATE_FILE)
+                                || message.getStatus() != Message.STATUS_SEND_FAILED
+                                || !isTransientSendError(message.getErrorMessage())
+                                || now - message.getTimeSent() > AUTO_RESEND_MAX_AGE_MS) {
+                            return;
+                        }
+                        // An attachment can only go again while the file is still on the phone.
+                        if (message.needsUploading()
+                                && !fileBackend.getFile(message, false).exists()) {
+                            return;
+                        }
+                        final String uuid = message.getUuid();
+                        final int attempts = autoResendAttempts.getOrDefault(uuid, 0);
+                        if (attempts >= AUTO_RESEND_MAX_ATTEMPTS) {
+                            return;
+                        }
+                        autoResendAttempts.put(uuid, attempts + 1);
+                        Log.d(
+                                Config.LOGTAG,
+                                account.getJid().asBareJid()
+                                        + ": automatically resending failed message (attempt "
+                                        + (attempts + 1)
+                                        + ")");
+                        message.autoResent = true;
+                        message.autoResentAcknowledged = false;
+                        // Same timestamp, same place in the chat: deliberately no setTime/sort().
+                        markMessage(message, Message.STATUS_WAITING);
+                        resendMessage(message, false);
+                    });
+        }
+    }
+
+    /**
+     * Sends [caption] as the text of the photos that were attached since [knownUuids] was taken
+     * (the messages that were in the chat before): it is created paused and let go by
+     * CaptionResolver when those photos have a verdict. Returns false when no photo was attached,
+     * so the caller can keep the text.
+     */
+    public boolean sendCaption(
+            final Conversation conversation,
+            final Message caption,
+            final java.util.Set<String> knownUuids) {
+        final List<String> photos = new ArrayList<>();
+        for (final Message m : conversation.snapshotMessages()) {
+            if (m.getStatus() != Message.STATUS_RECEIVED
+                    && m.getStatus() != Message.STATUS_PAUSED
+                    && m.isFileOrImage()
+                    && !knownUuids.contains(m.getUuid())) {
+                photos.add(m.getUuid());
+            }
+        }
+        if (photos.isEmpty()) {
+            return false;
+        }
+        caption.captionFor = photos;
+        caption.setStatus(Message.STATUS_PAUSED);
+        conversation.add(caption);
+        databaseBackend.createMessage(caption);
+        updateConversationUi();
+        CaptionResolver.resolve(this, caption, false);
+        return true;
+    }
+
     public void sendUnsentMessages(final Conversation conversation) {
+        CaptionResolver.resolveAll(this, conversation);
         conversation.findWaitingMessages(message -> resendMessage(message, true));
     }
 
@@ -2348,6 +2830,7 @@ public class XmppConnectionService extends Service {
             CallIntegrationConnectionService.togglePhoneAccountAsync(this, account);
         }
         this.accounts.add(account);
+        eu.siacs.conversations.utils.SupportAccounts.refresh(this, this.accounts);
         this.reconnectAccountInBackground(account);
         updateAccountUi();
         Conversations.getInstance(this).resetAccounts();
@@ -2525,6 +3008,7 @@ public class XmppConnectionService extends Service {
                         }
                     });
             this.accounts.remove(account);
+            eu.siacs.conversations.utils.SupportAccounts.refresh(this, this.accounts);
             if (CallIntegration.hasSystemFeature(this)) {
                 CallIntegrationConnectionService.unregisterPhoneAccount(this, account);
             }
@@ -3017,6 +3501,12 @@ public class XmppConnectionService extends Service {
         return manager.createPrivateGroupChat(name, addresses);
     }
 
+    public ListenableFuture<Conversation> createPublicGroup(
+            final Account account, final String name) {
+        final var manager = account.getXmppConnection().getManager(MultiUserChatManager.class);
+        return manager.createPublicGroup(name);
+    }
+
     public void pushNodeConfiguration(
             Account account,
             final String node,
@@ -3240,7 +3730,7 @@ public class XmppConnectionService extends Service {
                 connection.prepareNewConnection();
                 connection.interrupt();
                 thread.start();
-                scheduleWakeUpCall(Config.CONNECT_DISCO_TIMEOUT, account.getUuid().hashCode());
+                scheduleWakeUpCall(Config.CONNECT_DISCO_TIMEOUT * timeoutFactor(), account.getUuid().hashCode());
             } else {
                 if (account.getTrueStatus().isError()) {
                     connection.disconnectHard();
@@ -3387,6 +3877,9 @@ public class XmppConnectionService extends Service {
         if (oldStatus != status && status == Message.STATUS_SEND_FAILED) {
             mNotificationService.pushFailedDelivery(message);
         }
+        if (oldStatus != status) {
+            CaptionResolver.onMessageChanged(this, message);
+        }
     }
 
     private SharedPreferences getPreferences() {
@@ -3421,6 +3914,31 @@ public class XmppConnectionService extends Service {
         }
     }
 
+    public void updateRemoteEditingIndicator(final String messageId, final boolean active) {
+        if (active) {
+            remoteEditingIndicators.put(messageId, true);
+        } else {
+            remoteEditingIndicators.remove(messageId);
+        }
+        // Keep the live in-memory Message in sync too, not just the DB column — this is what
+        // UIHelper.getMessagePreview() actually reads to show "Editing…" instead of the stale
+        // pre-edit text, both in an already-showing notification and the conversation list's own
+        // last-message preview.
+        for (final Conversation conversation : getConversations()) {
+            final Message message = conversation.findMessageWithUuid(messageId);
+            if (message != null) {
+                message.setRemoteEditing(active);
+                // Refresh (not dismiss) any notification currently showing this message, so its
+                // preview text reflects the edit in progress instead of either vanishing outright
+                // or sitting stale with the pre-edit text until the correction lands.
+                getNotificationService().refreshMessage(message);
+                break;
+            }
+        }
+        databaseBackend.updateMessageEditingState(messageId, active);
+        updateConversationUi();
+    }
+
     public void updateConversationUi() {
         for (OnConversationUpdate listener : threadSafeList(this.mOnConversationUpdates)) {
             listener.onConversationUpdate();
@@ -3448,6 +3966,10 @@ public class XmppConnectionService extends Service {
     }
 
     public void updateAccountUi() {
+        // Called on every account status transition already (see AccountStateProcessor) — the
+        // one central point to re-check whether any account just entered or left a
+        // SERVER_NOT_FOUND/CONNECTION_TIMEOUT state, rather than adding a second listener.
+        refreshWeakConnectionMode();
         for (final OnAccountUpdate listener : threadSafeList(this.mOnAccountUpdates)) {
             listener.onAccountUpdate();
         }
@@ -3547,10 +4069,16 @@ public class XmppConnectionService extends Service {
 
     public List<Message> markRead(
             final Conversation conversation, String upToUuid, boolean dismiss) {
-        if (dismiss) {
-            mNotificationService.clear(conversation);
-        }
         final List<Message> readMessages = conversation.markRead(upToUuid);
+        // Progressive: only drop the messages that just got marked read from the notification,
+        // not the conversation's whole notification unconditionally -- this now fires as soon as
+        // messages scroll into view (see ConversationScreen.kt's viewport-tracking effect), not
+        // just once when the conversation is fully opened/closed, so a blanket clear() here would
+        // wipe out still-unread messages further down the same conversation's backlog the instant
+        // the first visible message got marked read.
+        if (dismiss) {
+            mNotificationService.clearMessages(conversation, readMessages);
+        }
         if (readMessages.size() > 0) {
             Runnable runnable =
                     () -> {
@@ -3681,6 +4209,7 @@ public class XmppConnectionService extends Service {
     }
 
     public void refreshAllPresences() {
+        recomputeAwaySince();
         final boolean includeIdleTimestamp =
                 checkListeners() && appSettings.isBroadcastLastActivity();
         for (final var account : getAccounts()) {
@@ -3750,6 +4279,16 @@ public class XmppConnectionService extends Service {
     public void resendFailedMessages(final Message message, final boolean forceP2P) {
         this.mNotificationService.clearFailedDelivery(message);
         message.setTime(System.currentTimeMillis());
+        if (Message.ERROR_CAPTION_PHOTOS.equals(message.getErrorMessage())
+                || Message.ERROR_CAPTION_PHOTO.equals(message.getErrorMessage())) {
+            // A caption whose photos failed: look at the photos again (see CaptionResolver).
+            CaptionResolver.resolve(this, message, true);
+            if (message.getConversation() instanceof Conversation c) {
+                c.sort();
+            }
+            updateConversationUi();
+            return;
+        }
         markMessage(message, Message.STATUS_WAITING);
         this.sendMessage(message, true, false, forceP2P);
         if (message.getConversation() instanceof Conversation c) {
