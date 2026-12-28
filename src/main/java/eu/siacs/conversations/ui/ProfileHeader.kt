@@ -456,7 +456,6 @@ internal fun ProfileHeader(
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         val sharpMask = if (localBlur) remember { RuntimeShader(CAMERA_SHARP_MASK_SRC) } else null
         val picture: @Composable () -> Unit = {
-            Canvas(Modifier.fillMaxSize()) { drawRect(Color.Black) }
             if (bitmap != null) {
                 Image(bitmap = bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             } else {

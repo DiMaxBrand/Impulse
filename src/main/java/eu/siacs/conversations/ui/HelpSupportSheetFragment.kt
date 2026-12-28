@@ -27,6 +27,14 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -58,6 +66,14 @@ class HelpSupportSheetFragment : BottomSheetDialogFragment() {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 ImpulseExpressiveTheme {
+                    var showReport by rememberSaveable { mutableStateOf(false) }
+                    if (showReport) ReportProblemDialog(
+                        onClose = { showReport = false },
+                        onSend = { written ->
+                            showReport = false
+                            reportProblem(written)
+                        },
+                    )
                     Column(
                         modifier =
                             Modifier.fillMaxWidth()
@@ -118,7 +134,7 @@ class HelpSupportSheetFragment : BottomSheetDialogFragment() {
                                 R.drawable.ic_error_24dp,
                                 R.string.help_report_title,
                                 R.string.help_report_summary,
-                                ::reportProblem,
+                                { showReport = true },
                             )
                             HelpRow(
                                 GroupPosition.BOTTOM,
@@ -190,9 +206,36 @@ class HelpSupportSheetFragment : BottomSheetDialogFragment() {
         }
     }
 
+    @Composable
+    private fun ReportProblemDialog(onClose: () -> Unit, onSend: (String) -> Unit) {
+        var description by rememberSaveable { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = onClose,
+            icon = { Icon(painterResource(R.drawable.ic_error_24dp), contentDescription = null) },
+            title = { Text(stringResource(R.string.help_report_title)) },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(stringResource(R.string.help_report_dialog_message))
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { description = it },
+                        label = { Text(stringResource(R.string.help_report_hint)) },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = { Button(onClick = { onSend(description.trim()) }) { Text(stringResource(R.string.send_now)) } },
+            dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.not_now)) } },
+        )
+    }
+
     // "Report a problem": the person describes what went wrong, and it goes to the support chat
     // like a crash report does -- with a tracking ID (BUG-XXXX) so they are told when it is fixed.
-    private fun reportProblem() {
+    private fun reportProblem(written: String) {
         val context = requireContext()
         val activity = activity as? XmppActivity
         val service = activity?.xmppConnectionService
@@ -201,58 +244,32 @@ class HelpSupportSheetFragment : BottomSheetDialogFragment() {
             Toast.makeText(context, R.string.help_report_no_account, Toast.LENGTH_LONG).show()
             return
         }
-        val input =
-            android.widget.EditText(context).apply {
-                setHint(R.string.help_report_hint)
-                minLines = 3
-                gravity = android.view.Gravity.TOP
-                inputType =
-                    android.text.InputType.TYPE_CLASS_TEXT or
-                        android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                        android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            }
-        val padding = (20 * resources.displayMetrics.density).toInt()
-        val container =
-            android.widget.FrameLayout(context).apply {
-                setPadding(padding, padding / 2, padding, 0)
-                addView(input)
-            }
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
-            .setIcon(R.drawable.ic_error_24dp)
-            .setTitle(R.string.help_report_title)
-            .setMessage(R.string.help_report_dialog_message)
-            .setView(container)
-            .setPositiveButton(R.string.send_now) { _, _ ->
-                val written = input.text.toString().trim()
-                val body =
-                    "User report:\n" +
-                        (written.ifEmpty { "(no description)" }) +
-                        "\n\nVersion: ${BuildConfig.APP_NAME} ${BuildConfig.VERSION_NAME}\n" +
-                        "Manufacturer: ${Build.MANUFACTURER}\n" +
-                        "Device: ${Build.DEVICE} (${Build.MODEL})\n" +
-                        "Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
-                val (id, text) =
-                    eu.siacs.conversations.utils.ExceptionHelper.trackedReportWithId(context, body)
-                val conversation =
-                    service.findOrCreateConversation(
-                        account,
-                        eu.siacs.conversations.Config.BUG_REPORTS,
-                        false,
-                        true,
-                    )
-                service.sendMessage(
-                    eu.siacs.conversations.entities.Message(
-                        conversation,
-                        text,
-                        eu.siacs.conversations.entities.Message.ENCRYPTION_NONE,
-                    )
-                )
-                Toast.makeText(context, getString(R.string.help_report_sent, id), Toast.LENGTH_LONG)
-                    .show()
-                dismiss()
-            }
-            .setNegativeButton(R.string.not_now, null)
+        val body =
+            "User report:\n" +
+                (written.ifEmpty { "(no description)" }) +
+                "\n\nVersion: ${BuildConfig.APP_NAME} ${BuildConfig.VERSION_NAME}\n" +
+                "Manufacturer: ${Build.MANUFACTURER}\n" +
+                "Device: ${Build.DEVICE} (${Build.MODEL})\n" +
+                "Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+        val (id, text) =
+            eu.siacs.conversations.utils.ExceptionHelper.trackedReportWithId(context, body)
+        val conversation =
+            service.findOrCreateConversation(
+                account,
+                eu.siacs.conversations.Config.BUG_REPORTS,
+                false,
+                true,
+            )
+        service.sendMessage(
+            eu.siacs.conversations.entities.Message(
+                conversation,
+                text,
+                eu.siacs.conversations.entities.Message.ENCRYPTION_NONE,
+            )
+        )
+        Toast.makeText(context, getString(R.string.help_report_sent, id), Toast.LENGTH_LONG)
             .show()
+        dismiss()
     }
 
     private fun openSoundSetup() {
