@@ -6,10 +6,16 @@ import android.os.Looper
 import androidx.appcompat.app.AppCompatActivity
 import eu.siacs.conversations.utils.SignupUtils
 
-class ConversationActivity : AppCompatActivity() {
+open class ConversationActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         startActivity(SignupUtils.getRedirectionIntent(this))
         Handler(Looper.getMainLooper()).post { finish() }
     }
 }
+
+/** Target for the original launcher component. */
+class LauncherHostActivity : ConversationActivity()
+
+/** Separate target lets Android select the Impulse splash before the activity starts. */
+class ImpulseLauncherHostActivity : ConversationActivity()

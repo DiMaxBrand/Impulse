@@ -30,13 +30,19 @@ public class EntityTimeTest {
     @Test
     public void dayTimeTest() {
         Assert.assertFalse(
-                EntityTimeManager.isNightTime(ZonedDateTime.parse("2006-12-19T11:58:35-06:00")));
+                EntityTimeManager.isNightTime(ZonedDateTime.parse("2006-12-19T12:00:00-06:00")));
+        Assert.assertFalse(
+                EntityTimeManager.isNightTime(ZonedDateTime.parse("2006-12-19T20:00:00-06:00")));
     }
 
     @Test
     public void nightTimeTest() {
         Assert.assertTrue(
                 EntityTimeManager.isNightTime(ZonedDateTime.parse("2006-12-19T05:23:42-06:00")));
+        Assert.assertTrue(
+                EntityTimeManager.isNightTime(ZonedDateTime.parse("2006-12-19T11:58:35-06:00")));
+        Assert.assertTrue(
+                EntityTimeManager.isNightTime(ZonedDateTime.parse("2006-12-19T20:00:01-06:00")));
     }
 
     @Test

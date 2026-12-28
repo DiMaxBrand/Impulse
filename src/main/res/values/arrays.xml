@@ -2,13 +2,21 @@
 <resources>
 
 	<integer-array name="file_size_values">
-		<item>0</item>
 		<item>524288</item>
 		<item>1048576</item>
 		<item>5242880</item>
 		<item>10485760</item>
+		<item>15728640</item>
 		<item>52428800</item>
 	</integer-array>
+	<string-array name="file_size_entries">
+		<item>512 KiB</item>
+		<item>1 MiB</item>
+		<item>5 MiB</item>
+		<item>10 MiB</item>
+		<item>15 MiB</item>
+		<item>50 MiB</item>
+	</string-array>
 
 	<integer-array name="mute_options_durations">
 		<item>1800</item>
@@ -118,4 +126,18 @@
 		<item>JABBER_NETWORK</item>
 		<item>LOCAL_SERVER</item>
 	</string-array>
+    <string-array name="auto_resend_entries">
+        <item>@string/auto_resend_off</item>
+        <item>@string/auto_resend_1</item>
+        <item>@string/auto_resend_5</item>
+        <item>@string/auto_resend_15</item>
+        <item>@string/auto_resend_30</item>
+    </string-array>
+    <string-array name="auto_resend_values">
+        <item>0</item>
+        <item>1</item>
+        <item>5</item>
+        <item>15</item>
+        <item>30</item>
+    </string-array>
 </resources>

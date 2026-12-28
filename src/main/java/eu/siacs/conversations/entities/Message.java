@@ -49,6 +49,12 @@ public class Message extends AbstractEntity
     public static final int STATUS_SEND_RECEIVED = 7;
     public static final int STATUS_SEND_DISPLAYED = 8;
 
+    /**
+     * A caption written together with photos: waits (not sent, not failed) until the photos it
+     * belongs to have a verdict. See CaptionResolver.
+     */
+    public static final int STATUS_PAUSED = 9;
+
     public static final int ENCRYPTION_NONE = 0;
     public static final int ENCRYPTION_PGP = 1;
     public static final int ENCRYPTION_OTR = 2;
@@ -91,9 +97,43 @@ public class Message extends AbstractEntity
     public static final String OCCUPANT_ID = "occupantId";
     public static final String REACTIONS = "reactions";
     public static final String PINNED = "pinned";
+    public static final String REPLIED_TO = "repliedTo";
+    public static final String REMOTE_EDITING = "remoteEditing";
+    public static final String LISTEN_STATUS = "listenStatus";
+    public static final String VIEW_STATUS = "viewStatus";
+
+    /** When an outgoing message reached the server, the other side, and was read (epoch ms; 0: not known). */
+    public static final String SENT_AT = "sentAt";
+    public static final String DELIVERED_AT = "deliveredAt";
+    public static final String DISPLAYED_AT = "displayedAt";
     public static final String ME_COMMAND = "/me ";
 
+    /**
+     * Terminal value for {@link #LISTEN_STATUS}: on OUTGOING audio messages, the peer fully
+     * listened; on INCOMING ones, the local user did. Ephemeral states (listening/paused) are never
+     * persisted — they live in ListenStatusManager only.
+     */
+    public static final String LISTEN_STATUS_LISTENED = "listened";
+
+    /**
+     * Terminal value for {@link #VIEW_STATUS}: on OUTGOING image/video messages, the peer's viewer
+     * definitely opened it at least once. Ephemeral (VIEWING) and best-effort (UNKNOWN, video-only)
+     * states are never persisted — they live in ViewStatusManager only.
+     */
+    public static final String VIEW_STATUS_VIEWED = "viewed";
+
     public static final String ERROR_MESSAGE_CANCELLED = "eu.siacs.conversations.cancelled";
+
+    /** A caption that was not sent because none of its photos went through (several / one). */
+    public static final String ERROR_CAPTION_PHOTOS = "eu.siacs.conversations.caption_photos";
+
+    public static final String ERROR_CAPTION_PHOTO = "eu.siacs.conversations.caption_photo";
+
+    /**
+     * Uuids of the photos a paused caption belongs to. Not persisted: after a restart the photos
+     * are found again as the run of own media right above the caption.
+     */
+    public java.util.List<String> captionFor = null;
 
     public boolean markable = false;
     protected String conversationUuid;
@@ -113,6 +153,17 @@ public class Message extends AbstractEntity
     protected boolean read = true;
     protected String remoteMsgId = null;
     private String bodyLanguage = null;
+    // Transient UI hint, deliberately never persisted to the DB (no column, no setContentValues
+    // entry) -- the body this message displayed immediately before its most recent correction
+    // landed. Needed because a correction reassigns this very message's own uuid in place (see
+    // replaceUuid() call sites in MessageParser/ConversationComposeFragment), which changes this
+    // row's Compose list key -- the freshly-keyed row that appears next has no composition
+    // continuity with whatever was on screen a moment ago to animate FROM, so this field is the
+    // only place that "from" text can travel across that identity change. Set right before the
+    // new body overwrites the old one, consumed exactly once (then nulled back out) by the first
+    // composition of the message's row after the edit, which uses it to play the letter-morph
+    // transition instead of just rendering the new body outright.
+    public String pendingMorphFromBody = null;
     protected String serverMsgId = null;
     private final Conversational conversation;
     protected Transferable transferable = null;
@@ -124,6 +175,13 @@ public class Message extends AbstractEntity
     private String occupantId;
     private Collection<Reaction> reactions = Collections.emptyList();
     private boolean pinned = false;
+    private String repliedTo = null;
+    private boolean remoteEditing = false;
+    private String listenStatus = null;
+    private String viewStatus = null;
+    private long sentAt = 0;
+    private long deliveredAt = 0;
+    private long displayedAt = 0;
 
     private Boolean isGeoUri = null;
     private Boolean isEmojisOnly = null;
@@ -256,36 +314,67 @@ public class Message extends AbstractEntity
 
     public static Message fromCursor(
             final Context context, final Cursor cursor, final Conversation conversation) {
-        final Message message = new Message(
-                conversation,
-                cursor.getString(cursor.getColumnIndexOrThrow(UUID)),
-                cursor.getString(cursor.getColumnIndexOrThrow(CONVERSATION)),
-                fromString(cursor.getString(cursor.getColumnIndexOrThrow(COUNTERPART))),
-                fromString(cursor.getString(cursor.getColumnIndexOrThrow(TRUE_COUNTERPART))),
-                cursor.getString(cursor.getColumnIndexOrThrow(BODY)),
-                cursor.getLong(cursor.getColumnIndexOrThrow(TIME_SENT)),
-                cursor.getInt(cursor.getColumnIndexOrThrow(ENCRYPTION)),
-                cursor.getInt(cursor.getColumnIndexOrThrow(STATUS)),
-                cursor.getInt(cursor.getColumnIndexOrThrow(TYPE)),
-                cursor.getInt(cursor.getColumnIndexOrThrow(CARBON)) > 0,
-                cursor.getString(cursor.getColumnIndexOrThrow(REMOTE_MSG_ID)),
-                storageLocationFromCursor(context, cursor),
-                cursor.getString(cursor.getColumnIndexOrThrow(SERVER_MSG_ID)),
-                cursor.getString(cursor.getColumnIndexOrThrow(FINGERPRINT)),
-                cursor.getInt(cursor.getColumnIndexOrThrow(READ)) > 0,
-                cursor.getString(cursor.getColumnIndexOrThrow(EDITED)),
-                cursor.getInt(cursor.getColumnIndexOrThrow(OOB)) > 0,
-                cursor.getString(cursor.getColumnIndexOrThrow(ERROR_MESSAGE)),
-                ReadByMarker.fromJsonString(
-                        cursor.getString(cursor.getColumnIndexOrThrow(READ_BY_MARKERS))),
-                cursor.getInt(cursor.getColumnIndexOrThrow(MARKABLE)) > 0,
-                cursor.getInt(cursor.getColumnIndexOrThrow(DELETED)) > 0,
-                cursor.getString(cursor.getColumnIndexOrThrow(BODY_LANGUAGE)),
-                cursor.getString(cursor.getColumnIndexOrThrow(OCCUPANT_ID)),
-                Reaction.fromString(cursor.getString(cursor.getColumnIndexOrThrow(REACTIONS))));
+        final Message message =
+                new Message(
+                        conversation,
+                        cursor.getString(cursor.getColumnIndexOrThrow(UUID)),
+                        cursor.getString(cursor.getColumnIndexOrThrow(CONVERSATION)),
+                        fromString(cursor.getString(cursor.getColumnIndexOrThrow(COUNTERPART))),
+                        fromString(
+                                cursor.getString(cursor.getColumnIndexOrThrow(TRUE_COUNTERPART))),
+                        cursor.getString(cursor.getColumnIndexOrThrow(BODY)),
+                        cursor.getLong(cursor.getColumnIndexOrThrow(TIME_SENT)),
+                        cursor.getInt(cursor.getColumnIndexOrThrow(ENCRYPTION)),
+                        cursor.getInt(cursor.getColumnIndexOrThrow(STATUS)),
+                        cursor.getInt(cursor.getColumnIndexOrThrow(TYPE)),
+                        cursor.getInt(cursor.getColumnIndexOrThrow(CARBON)) > 0,
+                        cursor.getString(cursor.getColumnIndexOrThrow(REMOTE_MSG_ID)),
+                        storageLocationFromCursor(context, cursor),
+                        cursor.getString(cursor.getColumnIndexOrThrow(SERVER_MSG_ID)),
+                        cursor.getString(cursor.getColumnIndexOrThrow(FINGERPRINT)),
+                        cursor.getInt(cursor.getColumnIndexOrThrow(READ)) > 0,
+                        cursor.getString(cursor.getColumnIndexOrThrow(EDITED)),
+                        cursor.getInt(cursor.getColumnIndexOrThrow(OOB)) > 0,
+                        cursor.getString(cursor.getColumnIndexOrThrow(ERROR_MESSAGE)),
+                        ReadByMarker.fromJsonString(
+                                cursor.getString(cursor.getColumnIndexOrThrow(READ_BY_MARKERS))),
+                        cursor.getInt(cursor.getColumnIndexOrThrow(MARKABLE)) > 0,
+                        cursor.getInt(cursor.getColumnIndexOrThrow(DELETED)) > 0,
+                        cursor.getString(cursor.getColumnIndexOrThrow(BODY_LANGUAGE)),
+                        cursor.getString(cursor.getColumnIndexOrThrow(OCCUPANT_ID)),
+                        Reaction.fromString(
+                                cursor.getString(cursor.getColumnIndexOrThrow(REACTIONS))));
         final int pinnedIndex = cursor.getColumnIndex(PINNED);
         if (pinnedIndex >= 0) {
             message.pinned = cursor.getInt(pinnedIndex) > 0;
+        }
+        final int repliedToIndex = cursor.getColumnIndex(REPLIED_TO);
+        if (repliedToIndex >= 0) {
+            message.repliedTo = cursor.getString(repliedToIndex);
+        }
+        final int remoteEditingIndex = cursor.getColumnIndex(REMOTE_EDITING);
+        if (remoteEditingIndex >= 0) {
+            message.remoteEditing = cursor.getInt(remoteEditingIndex) > 0;
+        }
+        final int listenStatusIndex = cursor.getColumnIndex(LISTEN_STATUS);
+        if (listenStatusIndex >= 0) {
+            message.listenStatus = cursor.getString(listenStatusIndex);
+        }
+        final int sentAtIndex = cursor.getColumnIndex(SENT_AT);
+        if (sentAtIndex >= 0) {
+            message.sentAt = cursor.getLong(sentAtIndex);
+        }
+        final int deliveredAtIndex = cursor.getColumnIndex(DELIVERED_AT);
+        if (deliveredAtIndex >= 0) {
+            message.deliveredAt = cursor.getLong(deliveredAtIndex);
+        }
+        final int displayedAtIndex = cursor.getColumnIndex(DISPLAYED_AT);
+        if (displayedAtIndex >= 0) {
+            message.displayedAt = cursor.getLong(displayedAtIndex);
+        }
+        final int viewStatusIndex = cursor.getColumnIndex(VIEW_STATUS);
+        if (viewStatusIndex >= 0) {
+            message.viewStatus = cursor.getString(viewStatusIndex);
         }
         return message;
     }
@@ -379,6 +468,13 @@ public class Message extends AbstractEntity
         values.put(OCCUPANT_ID, occupantId);
         values.put(REACTIONS, Reaction.toString(this.reactions));
         values.put(PINNED, pinned ? 1 : 0);
+        values.put(REPLIED_TO, repliedTo);
+        values.put(REMOTE_EDITING, remoteEditing ? 1 : 0);
+        values.put(LISTEN_STATUS, listenStatus);
+        values.put(VIEW_STATUS, viewStatus);
+        values.put(SENT_AT, sentAt);
+        values.put(DELIVERED_AT, deliveredAt);
+        values.put(DISPLAYED_AT, displayedAt);
         return values;
     }
 
@@ -429,6 +525,16 @@ public class Message extends AbstractEntity
         this.fileParams = null;
     }
 
+    /**
+     * Set when the app re-sent this message by itself after it had failed (see
+     * XmppConnectionService.autoResendTick()). Memory only -- it exists to let the chat screen tell
+     * the user, once, that a message now sits at its original position above newer ones.
+     */
+    public volatile boolean autoResent = false;
+
+    /** The user has seen the "this was re-sent automatically" notice for this message. */
+    public volatile boolean autoResentAcknowledged = false;
+
     public String getErrorMessage() {
         return errorMessage;
     }
@@ -469,7 +575,33 @@ public class Message extends AbstractEntity
                 throw new AssertionError("A sent message can not be converted to received");
             }
         }
+        if (current != status) {
+            // The time each step of an outgoing message was reached, for the status legend (first time only).
+            final long now = System.currentTimeMillis();
+            if (status == Message.STATUS_SEND && sentAt == 0) {
+                sentAt = now;
+            } else if (status == Message.STATUS_SEND_RECEIVED && deliveredAt == 0) {
+                deliveredAt = now;
+            } else if (status == Message.STATUS_SEND_DISPLAYED && displayedAt == 0) {
+                displayedAt = now;
+            }
+        }
         this.status = status;
+    }
+
+    /** When the message reached the server (epoch ms), or 0 when not known. */
+    public long getSentAt() {
+        return sentAt;
+    }
+
+    /** When the receipt of delivery came (epoch ms), or 0 when not known. */
+    public long getDeliveredAt() {
+        return deliveredAt;
+    }
+
+    /** When the other side showed it as read (epoch ms), or 0 when not known. */
+    public long getDisplayedAt() {
+        return displayedAt;
     }
 
     public StorageLocation getRelativeFilePath() {
@@ -494,6 +626,38 @@ public class Message extends AbstractEntity
 
     public void setServerMsgId(String id) {
         this.serverMsgId = id;
+    }
+
+    public String getRepliedTo() {
+        return this.repliedTo;
+    }
+
+    public void setRepliedTo(final String id) {
+        this.repliedTo = id;
+    }
+
+    public boolean isRemoteEditing() {
+        return remoteEditing;
+    }
+
+    public void setRemoteEditing(final boolean active) {
+        this.remoteEditing = active;
+    }
+
+    public String getListenStatus() {
+        return listenStatus;
+    }
+
+    public void setListenStatus(final String listenStatus) {
+        this.listenStatus = listenStatus;
+    }
+
+    public String getViewStatus() {
+        return viewStatus;
+    }
+
+    public void setViewStatus(final String viewStatus) {
+        this.viewStatus = viewStatus;
     }
 
     public boolean isRead() {
@@ -561,6 +725,19 @@ public class Message extends AbstractEntity
 
     public boolean edited() {
         return !this.edits.isEmpty();
+    }
+
+    /**
+     * Whether {@code id} is any wire id this message has ever been sent/received under — its
+     * current one or an earlier pre-edit one. A read/delivered marker referencing an edited message
+     * can legitimately arrive tagged with a stale id (e.g. the other party's client is slow to
+     * update which id it tracks a corrected message under, or simply read an earlier version before
+     * a later edit caught up) — {@link #getUuid()} alone only matches the *current* id, so callers
+     * resolving an incoming marker to a local message should fall back to this once a direct
+     * uuid/remoteMsgId match fails.
+     */
+    public boolean wasEverKnownAs(final String id) {
+        return id != null && Edit.wasPreviouslyEditedRemoteMsgId(this.edits, id);
     }
 
     public void setTrueCounterpart(Jid trueCounterpart) {
@@ -798,6 +975,14 @@ public class Message extends AbstractEntity
     }
 
     public void setUuid(String uuid) {
+        this.uuid = uuid;
+    }
+
+    /**
+     * Same as {@link #setUuid} but callable from Kotlin, where the name {@code setUuid} collides
+     * with the protected {@code uuid} property of the Kotlin base entity.
+     */
+    public void replaceUuid(final String uuid) {
         this.uuid = uuid;
     }
 

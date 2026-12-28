@@ -247,11 +247,32 @@ public class Conversation extends AbstractEntity
         return null;
     }
 
+    /** A copy of the loaded messages, oldest first, safe to walk while others are added. */
+    public java.util.List<Message> snapshotMessages() {
+        synchronized (this.messages) {
+            return new ArrayList<>(this.messages);
+        }
+    }
+
     public void findWaitingMessages(OnMessageFound onMessageFound) {
         final ArrayList<Message> results = new ArrayList<>();
         synchronized (this.messages) {
             for (Message message : this.messages) {
                 if (message.getStatus() == Message.STATUS_WAITING) {
+                    results.add(message);
+                }
+            }
+        }
+        for (Message result : results) {
+            onMessageFound.onMessageFound(result);
+        }
+    }
+
+    public void findFailedMessages(OnMessageFound onMessageFound) {
+        final ArrayList<Message> results = new ArrayList<>();
+        synchronized (this.messages) {
+            for (Message message : this.messages) {
+                if (message.getStatus() == Message.STATUS_SEND_FAILED) {
                     results.add(message);
                 }
             }
@@ -412,6 +433,18 @@ public class Conversation extends AbstractEntity
                     return message;
                 }
             }
+            // Second pass, only reached if nothing matched the *current* id above: a delivery or
+            // displayed marker for one of our own edited messages can arrive tagged with a wire
+            // id from before its most recent edit (replaceUuid() moves our own current id
+            // forward on every edit, but the other party's marker may still reference whichever
+            // version they actually saw) — fall back to matching any id this message has ever
+            // been sent under, not just its current one, so an edited message can still reach
+            // "delivered"/"read".
+            for (Message message : this.messages) {
+                if (message.getStatus() >= Message.STATUS_SEND && message.wasEverKnownAs(id)) {
+                    return message;
+                }
+            }
         }
         return null;
     }
@@ -420,6 +453,24 @@ public class Conversation extends AbstractEntity
         synchronized (this.messages) {
             for (final Message message : this.messages) {
                 if (id.equals(message.getUuid()) || id.equals(message.getRemoteMsgId())) {
+                    return message;
+                }
+            }
+            // Same reasoning as the fallback in findSentMessageWithUuidOrRemoteId(): a reaction
+            // or retraction targeting an edited message can be tagged with any of the ids that
+            // message has ever been known by on the wire — our own current uuid only covers the
+            // latest one. Both directions can go stale here: reacting to/retracting our own
+            // edited message references our current (post-replaceUuid) id, which is exactly what
+            // gets recorded into the *other* party's local edits history the moment they apply
+            // our correction; reacting to/retracting a contact's edited message references
+            // whatever id we've tracked them under (their original, never updated past first
+            // receipt — see the "Deliberately NOT updating remoteMsgId" note in MessageParser),
+            // which is exactly their own edits[0] entry on their side. Either way, a plain
+            // uuid/remoteMsgId match above only ever catches the single id each side happens to
+            // currently be using; this catches every id that's ever appeared for the message on
+            // either side of an edit.
+            for (final Message message : this.messages) {
+                if (message.wasEverKnownAs(id)) {
                     return message;
                 }
             }
@@ -438,14 +489,11 @@ public class Conversation extends AbstractEntity
                 }
                 if (mcp.equals(counterpart)
                         && ((message.getStatus() == Message.STATUS_RECEIVED) == received)
-                        && (carbon == message.isCarbon() || received)) {
-                    if (id.equals(message.getRemoteMsgId())
-                            && !message.isFileOrImage()
-                            && !message.treatAsDownloadable()) {
-                        return message;
-                    } else {
-                        return null;
-                    }
+                        && (carbon == message.isCarbon() || received)
+                        && id.equals(message.getRemoteMsgId())
+                        && !message.isFileOrImage()
+                        && !message.treatAsDownloadable()) {
+                    return message;
                 }
             }
         }
@@ -668,6 +716,13 @@ public class Conversation extends AbstractEntity
     public @NonNull CharSequence getName() {
         if (getMode() == MODE_MULTI) {
             return getName(getMucOptions(), getBookmark());
+        } else if (this.getContact().isSelf()) {
+            // The chat with yourself: "Saved messages", not your own name.
+            return eu.siacs.conversations.utils.SavedMessages.title();
+        } else if (eu.siacs.conversations.utils.SupportAccounts.isSupportAddress(contactJid)
+                && !this.getContact().isSelf()) {
+            // Also when support is not in the roster (a stranger would show the bare address).
+            return eu.siacs.conversations.utils.SupportAccounts.displayName();
         } else if ((QuickConversationsService.isConversations()
                         || !Config.QUICKSY_DOMAIN.equals(contactJid.getDomain()))
                 && isWithStranger()) {

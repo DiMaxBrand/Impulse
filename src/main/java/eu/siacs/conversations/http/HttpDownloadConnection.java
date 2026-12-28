@@ -50,10 +50,19 @@ public class HttpDownloadConnection implements Transferable {
     private File file;
     private TransportSecurity transportSecurity;
     private Long expectedSize = null;
-    private int mStatus = Transferable.STATUS_UNKNOWN;
+    // Both written from the download thread (HttpConnectionManager.EXECUTOR, inside
+    // FileDownloader's copy()/run()) and read from the Compose UI thread on every
+    // transferable.getStatus()/getProgress() call -- without volatile, there's no guarantee the
+    // UI thread ever observes the download thread's latest write. It can keep reading a stale
+    // cached value, then "catch up" non-deterministically later, which is exactly what a visibly
+    // jumping progress percentage (low -> high -> low, with no real order) looks like -- not
+    // evidence of a second concurrent download (createNewDownloadConnection already guards
+    // against that, see HttpConnectionManager), just a genuine cross-thread visibility bug.
+    private volatile int mStatus = Transferable.STATUS_UNKNOWN;
     private boolean acceptedAutomatically = false;
-    private int mProgress = 0;
+    private volatile int mProgress = 0;
     private Call mostRecentCall;
+    private boolean namedDownloadReserved;
 
     HttpDownloadConnection(Message message, HttpConnectionManager manager) {
         this.message = message;
@@ -131,11 +140,13 @@ public class HttpDownloadConnection implements Transferable {
 
     private void setupFile() {
         final String reference = mUrl.fragment();
-        if (reference != null && AesGcmURL.IV_KEY.matcher(reference).matches()) {
+        if (reference != null && AesGcmURL.isValidKeyFragment(reference)) {
             // TODO create a folder for partial downloads (because camera and recorder will also
             // write to sub directories)
             this.file = new File(mXmppConnectionService.getCacheDir(), message.getUuid());
-            this.transportSecurity = TransportSecurity.ofAnchor(CryptoHelper.hexToBytes(reference));
+            this.transportSecurity =
+                    TransportSecurity.ofAnchor(
+                            CryptoHelper.hexToBytes(AesGcmURL.keyPart(reference)));
             Log.d(
                     Config.LOGTAG,
                     "create temporary OMEMO encrypted file: "
@@ -417,6 +428,7 @@ public class HttpDownloadConnection implements Transferable {
         public void run() {
             try {
                 changeStatus(STATUS_DOWNLOADING);
+                reserveOriginalFilename();
                 download();
                 decryptIfNeeded();
                 if (message.getEncryption() == Message.ENCRYPTION_DECRYPTED) {
@@ -443,6 +455,23 @@ public class HttpDownloadConnection implements Transferable {
                 }
                 cancel();
             }
+        }
+
+        private void reserveOriginalFilename() throws IOException {
+            if (namedDownloadReserved || message.getEncryption() == Message.ENCRYPTION_PGP
+                    || message.getEncryption() == Message.ENCRYPTION_DECRYPTED) {
+                return;
+            }
+            final var segments = mUrl.pathSegments();
+            final var name = eu.siacs.conversations.persistance.FileBackend.safeAttachmentName(
+                    segments.get(segments.size() - 1));
+            if (name == null || name.matches(
+                    "(?:[A-Za-z0-9_-]{22}|[0-9a-fA-F-]{36})(?:\\..*)?")) {
+                return;
+            }
+            mXmppConnectionService.getFileBackend().reserveNamedDownload(message, name);
+            namedDownloadReserved = true;
+            setupFile();
         }
 
         private void download() throws Exception {
@@ -558,7 +587,7 @@ public class HttpDownloadConnection implements Transferable {
             message.setType(privateMessage ? Message.TYPE_PRIVATE_FILE : Message.TYPE_FILE);
             final String url;
             final String ref = mUrl.fragment();
-            if (ref != null && AesGcmURL.IV_KEY.matcher(ref).matches()) {
+            if (ref != null && AesGcmURL.isValidKeyFragment(ref)) {
                 url = AesGcmURL.toAesGcmUrl(mUrl);
             } else {
                 url = mUrl.toString();

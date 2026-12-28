@@ -365,9 +365,21 @@ public abstract class XmppActivity extends ActionBarActivity {
             Toast.makeText(this, R.string.this_reaction_isnt_allowed, Toast.LENGTH_LONG).show();
             return;
         }
+        // The emoji that are new on this message, taken before sending changes what the message holds.
+        final var added = new java.util.ArrayList<>(reactions);
+        added.removeAll(message.getAggregatedReactions().ourReactions);
         if (account.getXmppConnection()
                 .getManager(ReactionManager.class)
                 .sendReactions(message, reactions)) {
+            // Every reaction you add counts towards the add-reaction menu's recent emoji, whichever way it was
+            // added (a shortcut, the "..." picker, a chip, a double tap), not only through that menu itself.
+            // A room with a fixed list of allowed emoji has its own row.
+            if (allowList == null) {
+                final var settings = new eu.siacs.conversations.AppSettings(this);
+                for (final String emoji : added) {
+                    settings.recordReactionEmojiUsed(emoji);
+                }
+            }
             return;
         }
         Toast.makeText(this, R.string.could_not_add_reaction, Toast.LENGTH_LONG).show();
@@ -558,8 +570,7 @@ public abstract class XmppActivity extends ActionBarActivity {
         switch (item.getItemId()) {
             case R.id.action_settings:
                 startActivity(
-                        new Intent(
-                                this, eu.siacs.conversations.ui.activity.SettingsActivity.class));
+                        new Intent(this, eu.siacs.conversations.ui.AccountsHubActivity.class));
                 break;
             case R.id.action_accounts:
                 AccountUtils.launchManageAccounts(this);
@@ -568,8 +579,8 @@ public abstract class XmppActivity extends ActionBarActivity {
                 AccountUtils.launchManageAccount(this);
                 break;
             case android.R.id.home:
-                finish();
-                break;
+                getOnBackPressedDispatcher().onBackPressed();
+                return true;
             case R.id.action_show_qr_code:
                 showQrCode();
                 break;
@@ -647,6 +658,23 @@ public abstract class XmppActivity extends ActionBarActivity {
         switchToConversation(conversation, null);
     }
 
+    /** Opens the chat scrolled to (and highlighting) [message], or starting a reply to it. */
+    public void switchToConversationAtMessage(
+            final Conversation conversation, final Message message, final boolean reply) {
+        final Intent intent = new Intent(this, ConversationsActivity.class);
+        intent.setAction(ConversationsActivity.ACTION_VIEW_CONVERSATION);
+        intent.putExtra(ConversationsActivity.EXTRA_CONVERSATION, conversation.getUuid());
+        intent.putExtra(
+                reply
+                        ? ConversationsActivity.EXTRA_REPLY_TO_UUID
+                        : ConversationsActivity.EXTRA_MESSAGE_UUID,
+                message.getUuid());
+        intent.putExtra(ConversationsActivity.EXTRA_MESSAGE_TIME, message.getTimeSent());
+        intent.setFlags(intent.getFlags() | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        startActivity(intent);
+        finish();
+    }
+
     public void switchToConversationAndQuote(Conversation conversation, String text) {
         switchToConversation(conversation, text, true, null, false, false);
     }
@@ -718,12 +746,33 @@ public abstract class XmppActivity extends ActionBarActivity {
     }
 
     public void switchToContactDetails(Contact contact, String messageFingerprint) {
+        switchToContactDetails(contact, messageFingerprint, null, null);
+    }
+
+    public void switchToContactDetails(
+            Contact contact, String messageFingerprint, android.graphics.RectF avatarBounds,
+            android.graphics.RectF nameBounds) {
+        if (contact.isSelf() && messageFingerprint == null) {
+            // "Details" of yourself (the Saved messages chat's title, its row in the chat list): your account, on the
+            // accounts screen, not a contact card with "add to contacts".
+            final Intent hub = new Intent(this, AccountsHubActivity.class);
+            hub.putExtra(
+                    AccountsHubActivity.EXTRA_FOCUS_ACCOUNT,
+                    contact.getAccount().getJid().asBareJid().toString());
+            startActivity(hub);
+            return;
+        }
         Intent intent = new Intent(this, ContactDetailsActivity.class);
         intent.setAction(ContactDetailsActivity.ACTION_VIEW_CONTACT);
         intent.putExtra(EXTRA_ACCOUNT, contact.getAccount().getJid().asBareJid().toString());
         intent.putExtra("contact", contact.getAddress().toString());
         intent.putExtra("fingerprint", messageFingerprint);
+        intent.putExtra("profile_back_avatar", avatarBounds);
+        intent.putExtra("profile_back_name", nameBounds);
         startActivity(intent);
+        if (avatarBounds != null && nameBounds != null && !AppearanceState.INSTANCE.getNoMotion()) {
+            overridePendingTransition(0, 0);
+        }
     }
 
     public void switchToAccount(Account account, String fingerprint) {

@@ -12,9 +12,15 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Asked for only if the system will not hand over a contact picked for sharing as a vCard. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Lets the app's own nightly update install without a confirmation prompt (Android 12+,
+         when Impulse is the installer of record). Without this declaration Android ignores the
+         "no user action required" request. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <uses-feature
         android:name="android.hardware.location"
@@ -78,6 +84,18 @@
         <intent>
             <action android:name="org.unifiedpush.android.connector.MESSAGE" />
         </intent>
+
+        <!-- So NotificationSetupScreen's Intent.resolveActivity() checks (whether a given
+             settings deep-link can actually fire on this device) get a real answer instead of
+             a false "nothing handles this". On API 30+, an implicit intent's visibility to
+             resolveActivity/queryIntentActivities is gated by these declarations, regardless of
+             whether a handler genuinely exists on the device. -->
+        <intent>
+            <action android:name="android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.action.MANAGE_OVERLAY_PERMISSION" />
+        </intent>
     </queries>
 
     <application
@@ -88,7 +106,8 @@
         android:enableOnBackInvokedCallback="true"
         android:fullBackupContent="@xml/backup_content"
         android:hardwareAccelerated="true"
-        android:icon="@mipmap/new_launcher"
+        android:icon="@mipmap/impulse_launcher"
+        android:roundIcon="@mipmap/impulse_launcher"
         android:label="@string/app_name"
         android:largeHeap="true"
         android:localeConfig="@xml/locales_config"
@@ -126,6 +145,14 @@
                 <action android:name="android.telecom.ConnectionService" />
             </intent-filter>
         </service>
+
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="eu.siacs.conversations.UPDATE_INSTALL_STATUS" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".receiver.SystemEventReceiver"
@@ -179,6 +206,9 @@
             android:name=".ui.SearchActivity"
             android:label="@string/search_messages" />
         <activity
+            android:name=".ui.AccountsHubActivity"
+            android:label="@string/hub_title" />
+        <activity
             android:name=".ui.RecordingActivity"
             android:configChanges="orientation|screenSize"
             android:theme="@style/Theme.Conversations3.Dialog" />
@@ -186,24 +216,48 @@
             android:name=".ui.ShowLocationActivity"
             android:label="@string/title_activity_show_location" />
         <activity
-            android:name=".ui.ConversationActivity"
+            android:name=".ui.MediaViewerActivity"
+            android:theme="@style/Theme.Conversations3" />
+        <activity
+            android:name=".ui.MediaSelectionActivity"
+            android:theme="@style/Theme.Conversations3" />
+        <activity
+            android:name=".ui.LauncherHostActivity"
             android:exported="true"
-            android:theme="@style/Theme.Conversations3.SplashScreen">
+            android:theme="@style/Theme.Conversations3.SplashScreen" />
+        <activity
+            android:name=".ui.ImpulseLauncherHostActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Conversations3.SplashScreen.Impulse" />
+        <activity-alias
+            android:name=".ui.ConversationActivity"
+            android:targetActivity=".ui.LauncherHostActivity"
+            android:exported="true"
+            android:enabled="false"
+            android:icon="@mipmap/new_launcher">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/shortcuts" />
-        </activity>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
+        <activity-alias
+            android:name=".ui.ImpulseLauncherIcon"
+            android:targetActivity=".ui.ImpulseLauncherHostActivity"
+            android:exported="true"
+            android:icon="@mipmap/impulse_launcher">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity-alias>
         <activity
             android:name=".ui.ConversationsActivity"
             android:launchMode="singleTask"
-            android:windowSoftInputMode="stateUnchanged" />
+            android:windowSoftInputMode="stateUnchanged|adjustResize" />
         <activity
             android:name=".ui.ScanQrCodeActivity"
-            android:enableOnBackInvokedCallback="false"
             android:theme="@style/Theme.Conversations3.FullScreen"
             android:windowSoftInputMode="stateAlwaysHidden" />
         <activity
@@ -320,24 +374,31 @@
             android:launchMode="singleTop" />
         <activity
             android:name=".ui.EditAccountActivity"
-            android:enableOnBackInvokedCallback="false"
             android:exported="false"
             android:launchMode="singleTop" />
         <activity
             android:name=".ui.ConferenceDetailsActivity"
-            android:enableOnBackInvokedCallback="false"
             android:label="@string/action_muc_details" />
-        <!-- ContactDetails technically works with onBackInvokeCallback
-             but we disable that to be consistent with conference details -->
         <activity
-            android:name=".ui.ContactDetailsActivity"
-            android:enableOnBackInvokedCallback="false" />
+            android:name=".ui.ContactDetailsActivity" />
         <activity
             android:name=".ui.PublishProfilePictureActivity"
             android:label="@string/mgmt_account_publish_avatar" />
         <activity
             android:name=".ui.PublishGroupChatProfilePictureActivity"
             android:label="@string/group_chat_avatar" />
+        <activity
+            android:name=".ui.NotificationSetupActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Conversations3" />
+        <activity
+            android:name=".ui.ImpulseWelcomeActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Conversations3" />
+        <activity
+            android:name=".ui.UnifiedOnboardingActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Conversations3" />
         <activity
             android:name=".ui.ShareWithActivity"
             android:exported="true"
@@ -369,11 +430,29 @@
             android:name=".ui.TrustKeysActivity"
             android:label="@string/trust_omemo_fingerprints" />
         <activity
+            android:name=".ui.activity.AppearanceActivity"
+            android:parentActivityName=".ui.AccountsHubActivity" />
+        <activity
+            android:name=".ui.activity.UpdatesActivity"
+            android:parentActivityName=".ui.AccountsHubActivity" />
+        <activity
+            android:name=".ui.activity.DeveloperOptionsActivity"
+            android:parentActivityName=".ui.AboutActivity" />
+        <activity
+            android:name=".ui.activity.ShapeCatalogActivity"
+            android:parentActivityName=".ui.activity.DeveloperOptionsActivity" />
+        <activity
+            android:name=".ui.activity.IncomingCallPreviewActivity"
+            android:parentActivityName=".ui.activity.DeveloperOptionsActivity" />
+        <activity
+            android:name=".ui.activity.FeatureFlagsActivity"
+            android:parentActivityName=".ui.activity.DeveloperOptionsActivity" />
+        <activity
             android:name=".ui.AboutActivity"
-            android:parentActivityName=".ui.activity.SettingsActivity">
+            android:parentActivityName=".ui.AccountsHubActivity">
             <meta-data
                 android:name="android.support.PARENT_ACTIVITY"
-                android:value="eu.siacs.conversations.ui.activity.SettingsActivity" />
+                android:value="eu.siacs.conversations.ui.AccountsHubActivity" />
         </activity>
         <activity
             android:name="com.canhub.cropper.CropImageActivity"
@@ -420,7 +499,6 @@
         <activity
             android:name=".ui.RtpSessionActivity"
             android:autoRemoveFromRecents="true"
-            android:enableOnBackInvokedCallback="false"
             android:launchMode="singleInstance"
             android:supportsPictureInPicture="true" />
         <activity

@@ -1,4 +1,5 @@
 .classpath
+.kotlin/
 *.swp
 .settings
 
@@ -8,6 +9,7 @@ src/quicksyPlaystore/res/values/push.xml
 
 # https://github.com/github/gitignore/blob/master/Gradle.gitignore
 .gradle/
+.kotlin/
 build/
 captures/
 signing.properties
@@ -48,3 +50,5 @@ proguard/
 import-summary.txt
 .navigation/
 preview/
+.agents/worktrees/
+.local/

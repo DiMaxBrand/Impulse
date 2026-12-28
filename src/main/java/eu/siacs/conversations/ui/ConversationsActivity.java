@@ -72,6 +72,7 @@ import eu.siacs.conversations.ui.interfaces.OnConversationsListItemUpdated;
 import eu.siacs.conversations.ui.util.ActivityResult;
 import eu.siacs.conversations.ui.util.ConversationMenuConfigurator;
 import eu.siacs.conversations.ui.util.PendingItem;
+import eu.siacs.conversations.update.UpdateCheckHelper;
 import eu.siacs.conversations.utils.ExceptionHelper;
 import eu.siacs.conversations.xmpp.OnUpdateBlocklist;
 import java.util.Arrays;
@@ -92,6 +93,16 @@ public class ConversationsActivity extends QrCodeProcessingActivity
     public static final String ACTION_VIEW_CONVERSATION = "eu.siacs.conversations.action.VIEW";
     public static final String EXTRA_CONVERSATION = "conversationUuid";
     public static final String EXTRA_DOWNLOAD_UUID = "eu.siacs.conversations.download_uuid";
+    // Distinct from EXTRA_DOWNLOAD_UUID above -- that one is legacy-fragment-only and triggers a
+    // download action; this one just asks ConversationComposeFragment to scroll to and highlight
+    // the given message (same mechanism a tapped reply card uses), with no download side effect.
+    // Set by NotificationService when a notification represents a single specific message.
+    public static final String EXTRA_MESSAGE_UUID = "eu.siacs.conversations.message_uuid";
+    // Sent time of the message named by EXTRA_MESSAGE_UUID / EXTRA_REPLY_TO_UUID, so the chat can
+    // load the right stretch of history when that message is older than what is in memory.
+    public static final String EXTRA_MESSAGE_TIME = "eu.siacs.conversations.message_time";
+    // Open the chat with a reply to this message already started.
+    public static final String EXTRA_REPLY_TO_UUID = "eu.siacs.conversations.reply_to_uuid";
     public static final String EXTRA_AS_QUOTE = "eu.siacs.conversations.as_quote";
     public static final String EXTRA_NICK = "nick";
     public static final String EXTRA_IS_PRIVATE_MESSAGE = "pm";
@@ -112,10 +123,14 @@ public class ConversationsActivity extends QrCodeProcessingActivity
     private static final @IdRes int[] FRAGMENT_ID_NOTIFICATION_ORDER = {
         R.id.secondary_fragment, R.id.main_fragment
     };
+
+    // The interface style this activity was started in (see LiquidGlass).
+    private InterfaceStyle appliedStyle;
     private final PendingItem<Intent> pendingViewIntent = new PendingItem<>();
     private final PendingItem<ActivityResult> postponedActivityResult = new PendingItem<>();
     private ActivityConversationsBinding binding;
     private boolean mActivityPaused = true;
+    private boolean awaitingBatterySettings;
 
     private static boolean isViewOrShareIntent(Intent i) {
         Log.d(Config.LOGTAG, "action: " + (i == null ? null : i.getAction()));
@@ -160,11 +175,35 @@ public class ConversationsActivity extends QrCodeProcessingActivity
         }
 
         if (binding.secondaryFragment != null
-                && ConversationFragment.getConversation(this) == null) {
+                && ConversationComposeFragment.getConversation(this) == null) {
             final var conversation = ConversationsOverviewFragment.getSuggestion(this);
             openConversationOrCatch(conversation, null);
         }
+        // Notification setup screen is not tied to any specific fragment — launch it regardless
+        // of whether we're on the conversation list or inside a chat.
+        if (maybeShowWelcome()) {
+            return;
+        }
+        scheduleNotificationSetupIfNeeded();
+        // One-off birthday greeting: October 15 for one account, or when the feature flag is on.
+        BirthdayCelebration.maybeShow(this);
+        // Once after the update that brought contact birthdays: "you can now set yours".
+        BirthdayPromptDialogFragment.maybeShow(this);
         showDialogsIfMainIsOverview();
+    }
+
+    private boolean maybeShowWelcome() {
+        if (!getIntent().getBooleanExtra("init", false)) return false;
+        final var onboarding = new eu.siacs.conversations.utils.OnboardingPreferences(this);
+        if (onboarding.hasCompletedWelcome()) return false;
+        final var intent = new Intent(this, UnifiedOnboardingActivity.class);
+        intent.putExtra("post_account", true);
+        if (xmppConnectionService != null && !xmppConnectionService.getAccounts().isEmpty()) {
+            intent.putExtra("jid", xmppConnectionService.getAccounts().get(0).getJid().asBareJid().toString());
+        }
+        getIntent().removeExtra("init");
+        startActivity(intent);
+        return true;
     }
 
     private void showDialogsIfMainIsOverview() {
@@ -176,11 +215,77 @@ public class ConversationsActivity extends QrCodeProcessingActivity
             if (ExceptionHelper.checkForCrash(this)) {
                 return;
             }
-            if (openBatteryOptimizationDialogIfNeeded()) {
+            if (awaitingBatterySettings || openBatteryOptimizationDialogIfNeeded()) {
                 return;
             }
             requestNotificationPermissionIfNeeded();
+            UpdateCheckHelper.checkAfterOnboarding(this, this::maybeShowUpdateSheet);
         }
+    }
+
+    private static boolean channelHasNoSound(final android.app.NotificationChannel ch) {
+        if (ch == null) return false;
+        final android.net.Uri sound = ch.getSound();
+        return sound == null || sound.equals(android.net.Uri.EMPTY) || sound.toString().isEmpty();
+    }
+
+    // A phone switched off a permission the call pop-up needs. The Compose dialog asks about
+    // exactly the missing one (see CallPermissionDialogFragment).
+    private void showCallPermissionDialog() {
+        if (getSupportFragmentManager().isStateSaved()
+                || getSupportFragmentManager().findFragmentByTag(CallPermissionDialogFragment.TAG)
+                        != null) {
+            return;
+        }
+        new CallPermissionDialogFragment()
+                .show(getSupportFragmentManager(), CallPermissionDialogFragment.TAG);
+    }
+
+    private void scheduleNotificationSetupIfNeeded() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) return;
+        final eu.siacs.conversations.AppSettings appSettings =
+                new eu.siacs.conversations.AppSettings(this);
+        SetupSchedule.noteLaunch(this);
+        if (appSettings.isNotificationSetupDone()) {
+            // The one-time setup is done, but phones sometimes switch the call permissions off
+            // again later. Ask about exactly the missing one, in a small dialog, at most once a
+            // day -- and never again if the user chose "Don't remind me".
+            final long dayMs = 24L * 60 * 60 * 1000;
+            final long last = getPreferences().getLong("last_call_permission_nag", 0L);
+            // Settings -> Notifications has the switch; the old per-activity flag from the first
+            // version of the dialog is still honoured.
+            if (androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+                            .getBoolean(CallPermissionDialogFragment.PREF_REMINDER, true)
+                    && !getPreferences().getBoolean("call_permission_nag_disabled", false)
+                    && CallPermissions.anyMissing(this)
+                    && SetupSchedule.callReminderDue(this)
+                    && System.currentTimeMillis() - last > dayMs) {
+                getPreferences()
+                        .edit()
+                        .putLong("last_call_permission_nag", System.currentTimeMillis())
+                        .apply();
+                binding.getRoot()
+                        .postDelayed(
+                                () -> {
+                                    if (isFinishing() || isDestroyed()) return;
+                                    if (!SetupSchedule.claim()) return;
+                                    showCallPermissionDialog();
+                                },
+                                2000);
+            }
+            return;
+        }
+        // Not done yet: at the first chance, and again each day until it is (never several prompts at once).
+        if (!SetupSchedule.notificationSetupDue(this)) return;
+        binding.getRoot()
+                .postDelayed(
+                        () -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            if (!SetupSchedule.claim()) return;
+                            SetupSchedule.noteNotificationSetupShown(this);
+                            startActivity(new Intent(this, NotificationSetupActivity.class));
+                        },
+                        2000);
     }
 
     private String getBatteryOptimizationPreferenceKey() {
@@ -210,8 +315,10 @@ public class ConversationsActivity extends QrCodeProcessingActivity
                         final Uri uri = Uri.parse("package:" + getPackageName());
                         intent.setData(uri);
                         try {
+                            awaitingBatterySettings = true;
                             startActivityForResult(intent, REQUEST_BATTERY_OP);
                         } catch (final ActivityNotFoundException e) {
+                            awaitingBatterySettings = false;
                             Toast.makeText(
                                             this,
                                             R.string.device_does_not_support_battery_op,
@@ -219,7 +326,12 @@ public class ConversationsActivity extends QrCodeProcessingActivity
                                     .show();
                         }
                     });
-            builder.setOnDismissListener(dialog -> setNeverAskForBatteryOptimizationsAgain());
+            builder.setOnDismissListener(dialog -> {
+                setNeverAskForBatteryOptimizationsAgain();
+                if (!awaitingBatterySettings && !isFinishing() && !isDestroyed()) {
+                    UpdateCheckHelper.checkAfterOnboarding(this, this::maybeShowUpdateSheet);
+                }
+            });
             final AlertDialog dialog = builder.create();
             dialog.setCanceledOnTouchOutside(false);
             dialog.show();
@@ -301,6 +413,8 @@ public class ConversationsActivity extends QrCodeProcessingActivity
             handleNegativeActivityResult(activityResult.requestCode);
         }
         if (activityResult.requestCode == REQUEST_BATTERY_OP) {
+            awaitingBatterySettings = false;
+            UpdateCheckHelper.checkAfterOnboarding(this, this::maybeShowUpdateSheet);
             // the result code is always 0 even when battery permission were granted
             requestNotificationPermissionIfNeeded();
             XmppConnectionService.toggleForegroundService(xmppConnectionService);
@@ -308,7 +422,7 @@ public class ConversationsActivity extends QrCodeProcessingActivity
     }
 
     private void handleNegativeActivityResult(int requestCode) {
-        Conversation conversation = ConversationFragment.getConversationReliable(this);
+        Conversation conversation = ConversationComposeFragment.getConversationReliable(this);
         switch (requestCode) {
             case REQUEST_DECRYPT_PGP:
                 if (conversation == null) {
@@ -323,7 +437,7 @@ public class ConversationsActivity extends QrCodeProcessingActivity
     }
 
     private void handlePositiveActivityResult(int requestCode, final Intent data) {
-        Conversation conversation = ConversationFragment.getConversationReliable(this);
+        Conversation conversation = ConversationComposeFragment.getConversationReliable(this);
         if (conversation == null) {
             Log.d(Config.LOGTAG, "conversation not found");
             return;
@@ -350,9 +464,9 @@ public class ConversationsActivity extends QrCodeProcessingActivity
     @Override
     protected void onCreate(final Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        AvatarSegmenter.INSTANCE.clearAll();
         ConversationMenuConfigurator.reloadFeatures(this);
         OmemoSetting.load(this);
+        this.appliedStyle = LiquidGlass.INSTANCE.style(this);
         this.binding = DataBindingUtil.setContentView(this, R.layout.activity_conversations);
         Activities.setStatusAndNavigationBarColors(this, binding.getRoot());
         ;
@@ -374,7 +488,7 @@ public class ConversationsActivity extends QrCodeProcessingActivity
     @Override
     public void onConversationSelected(Conversation conversation) {
         clearPendingViewIntent();
-        if (ConversationFragment.getConversation(this) == conversation) {
+        if (ConversationComposeFragment.getConversation(this) == conversation) {
             Log.d(
                     Config.LOGTAG,
                     "ignore onConversationSelected() because conversation is already open");
@@ -406,12 +520,12 @@ public class ConversationsActivity extends QrCodeProcessingActivity
                     Log.d(Config.LOGTAG, "not loading conversation and secondary is already empty");
                 }
             } else {
-                final ConversationFragment conversationFragment;
-                if (secondaryFragment instanceof ConversationFragment cf) {
+                final ConversationComposeFragment conversationFragment;
+                if (secondaryFragment instanceof ConversationComposeFragment cf) {
                     conversationFragment = cf;
                     cf.reInit(conversation, extras == null ? new Bundle() : extras);
                 } else {
-                    final var cf = new ConversationFragment();
+                    final var cf = new ConversationComposeFragment();
                     FragmentTransaction fragmentTransaction = fragmentManager.beginTransaction();
                     fragmentTransaction.replace(R.id.secondary_fragment, cf);
                     fragmentTransaction.runOnCommit(
@@ -427,13 +541,20 @@ public class ConversationsActivity extends QrCodeProcessingActivity
         } else if (conversation != null) {
             mainNeedsRefresh = false;
             final Fragment mainFragment = fragmentManager.findFragmentById(R.id.main_fragment);
-            final ConversationFragment conversationFragment;
-            if (mainFragment instanceof ConversationFragment cf) {
+            final ConversationComposeFragment conversationFragment;
+            if (mainFragment instanceof ConversationComposeFragment cf) {
                 conversationFragment = cf;
             } else {
-                conversationFragment = new ConversationFragment();
+                conversationFragment = new ConversationComposeFragment();
                 FragmentTransaction fragmentTransaction = fragmentManager.beginTransaction();
-                fragmentTransaction.replace(R.id.main_fragment, conversationFragment);
+                // Keep the overview view beneath the chat. Besides avoiding needless list
+                // recreation, this gives predictive back a live destination that can fade in
+                // under the returning conversation card as the finger moves.
+                if (mainFragment != null) {
+                    fragmentTransaction.add(R.id.main_fragment, conversationFragment);
+                } else {
+                    fragmentTransaction.replace(R.id.main_fragment, conversationFragment);
+                }
                 fragmentTransaction.addToBackStack(null);
                 fragmentTransaction.commitAllowingStateLoss();
             }
@@ -472,6 +593,18 @@ public class ConversationsActivity extends QrCodeProcessingActivity
     }
 
     public boolean onXmppUriClicked(final MiniUri.Xmpp uri) {
+        if (uri.isAddress() && xmppConnectionService != null && uri.asJid() != null) {
+            // Your own address (your contact card, shared back to you): the accounts screen, at that account.
+            final var address = uri.asJid().asBareJid();
+            for (final var account : xmppConnectionService.getAccounts()) {
+                if (account.getJid().asBareJid().equals(address)) {
+                    final Intent hub = new Intent(this, AccountsHubActivity.class);
+                    hub.putExtra(AccountsHubActivity.EXTRA_FOCUS_ACCOUNT, address.toString());
+                    startActivity(hub);
+                    return true;
+                }
+            }
+        }
         if (uri.isAddress() && uri.getOmemoFingerprints().isEmpty()) {
             final Conversation conversation =
                     xmppConnectionService.findUniqueConversationByJid(uri);
@@ -486,7 +619,8 @@ public class ConversationsActivity extends QrCodeProcessingActivity
     @Override
     public boolean onKeyDown(final int keyCode, final KeyEvent keyEvent) {
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP && keyEvent.isCtrlPressed()) {
-            final ConversationFragment conversationFragment = ConversationFragment.get(this);
+            final ConversationComposeFragment conversationFragment =
+                    ConversationComposeFragment.get(this);
             if (conversationFragment != null && conversationFragment.onArrowUpCtrlPressed()) {
                 return true;
             }
@@ -519,6 +653,7 @@ public class ConversationsActivity extends QrCodeProcessingActivity
     @Override
     public void onPause() {
         this.mActivityPaused = true;
+        eu.siacs.conversations.ui.glass.SystemBarKeeper.INSTANCE.detach(this);
         super.onPause();
     }
 
@@ -526,12 +661,77 @@ public class ConversationsActivity extends QrCodeProcessingActivity
     public void onResume() {
         super.onResume();
         this.mActivityPaused = false;
+        // The style was changed in Settings while this screen waited behind it: start over, so
+        // every
+        // screen is drawn in the new one.
+        if (LiquidGlass.INSTANCE.style(this) != this.appliedStyle) {
+            recreate();
+            return;
+        }
+        // Glass style: the screens run under the system bars, whose strips are kept drawn.
+        if (LiquidGlass.INSTANCE.enabled(this)) {
+            eu.siacs.conversations.ui.glass.SystemBarKeeper.INSTANCE.attach(this);
+            eu.siacs.conversations.ui.glass.GlassEdgeToEdge.INSTANCE.apply(this, true);
+        } else {
+            eu.siacs.conversations.ui.glass.GlassEdgeToEdge.INSTANCE.apply(this, false);
+        }
+        // The immediate call below only ever reflects whatever a *previous* check already wrote
+        // to prefs — checkOnLaunchIfEligible's own network fetch hasn't returned by the time it
+        // returns, so a version detected by *this* check wouldn't show until some later resume
+        // without the onChecked callback re-running the same logic once that fetch completes.
+        if (!OnboardingSession.hasDeferredUpdateCheck(this)) {
+            UpdateCheckHelper.checkOnLaunchIfEligible(this, this::maybeShowUpdateSheet);
+        }
+        // An install that was started before this launch has finished once the version differs: how
+        // long it took goes into the "done in about" part of the next download's estimate.
+        eu.siacs.conversations.update.UpdateTimingHistory.INSTANCE.markInstallDoneIfUpdated(this);
+        if (!maybeShowUpdatedSheet()) {
+            maybeShowUpdateSheet();
+        }
+    }
+
+    // "Impulse was updated!" on the first launch after an update. Returns true when it is (now)
+    // showing, so the "update available" sheet doesn't pile on top of it.
+    private boolean maybeShowUpdatedSheet() {
+        if (isFinishing() || getSupportFragmentManager().isStateSaved()) return false;
+        if (getSupportFragmentManager().findFragmentByTag(UpdatedSheetFragment.TAG) != null) {
+            return true;
+        }
+        if (!UpdatedSheetFragment.shouldShow(this)) return false;
+        new UpdatedSheetFragment().show(getSupportFragmentManager(), UpdatedSheetFragment.TAG);
+        return true;
+    }
+
+    private void maybeShowUpdateSheet() {
+        // The onChecked callback above can fire after this activity has left the resumed state
+        // (backgrounded again before the network check finished) — unlike the immediate call
+        // right after onResume(), which is always safely in a resumed state.
+        if (isFinishing() || getSupportFragmentManager().isStateSaved()) return;
+        if (!UpdateSheetFragment.shouldShow(this)) return;
+        final var existing = getSupportFragmentManager().findFragmentByTag(UpdateSheetFragment.TAG);
+        if (existing instanceof UpdateSheetFragment sheet) {
+            // Already showing — this call is the async check's onChecked callback completing
+            // *after* the sheet was shown from the synchronous call in onResume(), which can only
+            // have read whatever a previous check wrote. Refresh it so a title/version this check
+            // just wrote doesn't sit there stale until the sheet is torn down and recreated.
+            sheet.refresh();
+            return;
+        }
+        new UpdateSheetFragment().show(getSupportFragmentManager(), UpdateSheetFragment.TAG);
+    }
+
+    void openUpdateSheet() {
+        final var fm = getSupportFragmentManager();
+        if (fm.isStateSaved()) return;
+        if (fm.findFragmentByTag(UpdateSheetFragment.TAG) != null) return;
+        new UpdateSheetFragment().show(fm, UpdateSheetFragment.TAG);
     }
 
     private void initializeFragments() {
         final var fragmentManager = getSupportFragmentManager();
         final var fragments = fragmentManager.getFragments();
-        final var optional = Iterables.tryFind(fragments, f -> f instanceof ConversationFragment);
+        final var optional =
+                Iterables.tryFind(fragments, f -> f instanceof ConversationComposeFragment);
         final var existing = fragmentManager.findFragmentById(R.id.main_fragment);
         if (existing instanceof ConversationsOverviewFragment
                 && binding.secondaryFragment == null
@@ -559,7 +759,7 @@ public class ConversationsActivity extends QrCodeProcessingActivity
     public void onConversationArchived(final Conversation conversation) {
         final var fragmentManager = getSupportFragmentManager();
         final Fragment mainFragment = fragmentManager.findFragmentById(R.id.main_fragment);
-        if (mainFragment instanceof ConversationFragment) {
+        if (mainFragment instanceof ConversationComposeFragment) {
             try {
                 fragmentManager.popBackStack();
             } catch (final IllegalStateException e) {
@@ -574,7 +774,7 @@ public class ConversationsActivity extends QrCodeProcessingActivity
         }
         final Fragment secondaryFragment =
                 fragmentManager.findFragmentById(R.id.secondary_fragment);
-        if (secondaryFragment instanceof ConversationFragment conversationFragment) {
+        if (secondaryFragment instanceof ConversationComposeFragment conversationFragment) {
             if (conversationFragment.getConversation() == conversation) {
                 final var suggestion =
                         ConversationsOverviewFragment.getSuggestion(this, conversation);
@@ -619,6 +819,8 @@ public class ConversationsActivity extends QrCodeProcessingActivity
     @Override
     public void onRosterUpdate() {
         this.refreshUi();
+        // Another device of the account may just have shown up as set to silent.
+        DeviceSilentSheetFragment.maybeShow(this);
     }
 
     @Override

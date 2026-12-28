@@ -16,10 +16,10 @@ import android.view.MenuItem;
 import android.view.View;
 import android.view.View.OnClickListener;
 import android.widget.Toast;
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
-import androidx.databinding.DataBindingUtil;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableMap;
@@ -34,6 +34,8 @@ import eu.siacs.conversations.entities.Conversation;
 import eu.siacs.conversations.entities.Conversational;
 import eu.siacs.conversations.entities.MucOptions;
 import eu.siacs.conversations.entities.MucOptions.User;
+import eu.siacs.conversations.entities.Account;
+import eu.siacs.conversations.services.XmppConnectionService;
 import eu.siacs.conversations.services.XmppConnectionService.OnConversationUpdate;
 import eu.siacs.conversations.services.XmppConnectionService.OnMucRosterUpdate;
 import eu.siacs.conversations.ui.adapter.MediaAdapter;
@@ -42,7 +44,6 @@ import eu.siacs.conversations.ui.adapter.UserPreviewAdapter;
 import eu.siacs.conversations.ui.interfaces.OnMediaLoaded;
 import eu.siacs.conversations.ui.text.FixedURLSpan;
 import eu.siacs.conversations.ui.util.Attachment;
-import eu.siacs.conversations.ui.util.AvatarWorkerTask;
 import eu.siacs.conversations.ui.util.GridManager;
 import eu.siacs.conversations.ui.util.MenuDoubleTabUtil;
 import eu.siacs.conversations.ui.util.MucConfiguration;
@@ -65,9 +66,16 @@ public class ConferenceDetailsActivity extends XmppActivity
 
     private Conversation mConversation;
     private ActivityMucDetailsBinding binding;
+    private final OnBackPressedCallback closeTopicEditor = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
+            hideEditor();
+        }
+    };
     private MediaAdapter mMediaAdapter;
     private UserPreviewAdapter mUserPreviewAdapter;
     private String uuid = null;
+    private final RoomDetailsHost roomDetailsHost = new RoomDetailsHost();
 
     private final FutureCallback<Void> renameCallback =
             new FutureCallback<Void>() {
@@ -103,10 +111,21 @@ public class ConferenceDetailsActivity extends XmppActivity
             };
 
     public static void open(final Activity activity, final Conversation conversation) {
+        open(activity, conversation, null, null);
+    }
+
+    public static void open(
+            final Activity activity, final Conversation conversation,
+            final android.graphics.RectF avatarBounds, final android.graphics.RectF nameBounds) {
         Intent intent = new Intent(activity, ConferenceDetailsActivity.class);
         intent.setAction(ConferenceDetailsActivity.ACTION_VIEW_MUC);
         intent.putExtra("uuid", conversation.getUuid());
+        intent.putExtra("profile_back_avatar", avatarBounds);
+        intent.putExtra("profile_back_name", nameBounds);
         activity.startActivity(intent);
+        if (avatarBounds != null && nameBounds != null && !AppearanceState.INSTANCE.getNoMotion()) {
+            activity.overridePendingTransition(0, 0);
+        }
     }
 
     private final OnClickListener mNotifyStatusClickListener =
@@ -218,11 +237,23 @@ public class ConferenceDetailsActivity extends XmppActivity
         super.onCreate(savedInstanceState);
         final var showMore =
                 savedInstanceState != null && savedInstanceState.getBoolean("show_more");
-        this.binding = DataBindingUtil.setContentView(this, R.layout.activity_muc_details);
-        Activities.setStatusAndNavigationBarColors(this, binding.getRoot());
+        this.binding = ActivityMucDetailsBinding.inflate(getLayoutInflater());
+        final var controls = (android.widget.LinearLayout) binding.getRoot();
+        final var scroll = (android.widget.ScrollView) binding.mucMainLayout.getParent();
+        scroll.removeView(binding.mucMainLayout);
+        controls.removeView(scroll);
+        controls.addView(binding.mucMainLayout, new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+        controls.setFitsSystemWindows(false);
+        androidx.activity.EdgeToEdge.enable(this);
+        final var composeView = new androidx.compose.ui.platform.ComposeView(this);
+        setContentView(composeView);
         this.binding.changeConferenceButton.setOnClickListener(this.mChangeConferenceSettings);
         setSupportActionBar(binding.toolbar);
-        configureActionBar(getSupportActionBar());
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().setDisplayShowTitleEnabled(false);
+        }
         this.binding.editNickButton.setOnClickListener(
                 v ->
                         quickEdit(
@@ -276,6 +307,13 @@ public class ConferenceDetailsActivity extends XmppActivity
         this.binding.editMucNameButton.setContentDescription(
                 getString(R.string.edit_name_and_topic));
         this.binding.editMucNameButton.setOnClickListener(this::onMucEditButtonClicked);
+        this.binding.yourPhoto.setVisibility(View.GONE);
+        roomDetailsHost.setup(
+                composeView,
+                controls,
+                () -> mConversation == null ? null : xmppConnectionService.getAvatarService().get(mConversation, 1024),
+                () -> { binding.yourPhoto.performClick(); return kotlin.Unit.INSTANCE; },
+                () -> { getOnBackPressedDispatcher().onBackPressed(); return kotlin.Unit.INSTANCE; });
         this.binding.mucEditTitle.addTextChangedListener(this);
         this.binding.mucEditSubject.addTextChangedListener(this);
         this.binding.mucEditSubject.addTextChangedListener(
@@ -293,6 +331,9 @@ public class ConferenceDetailsActivity extends XmppActivity
                     intent.putExtra("uuid", mConversation.getUuid());
                     startActivity(intent);
                 });
+
+        // When there is no editor to close, let Android own the activity exit from gesture start.
+        getOnBackPressedDispatcher().addCallback(this, closeTopicEditor);
     }
 
     @Override
@@ -309,6 +350,80 @@ public class ConferenceDetailsActivity extends XmppActivity
         super.onSaveInstanceState(savedInstanceState);
     }
 
+    static void confirmLeave(
+            final Activity activity, final XmppConnectionService service,
+            final Conversation conversation, final Runnable onLeft) {
+        final var bookmark = conversation.getBookmark();
+        if (bookmark != null && bookmark.isAutoJoin()
+                && conversation.getAccount().getStatus() != Account.State.ONLINE) {
+            Toast.makeText(activity, R.string.room_leave_requires_connection, Toast.LENGTH_LONG).show();
+            return;
+        }
+        final int label = conversation.getMucOptions().moderated()
+                ? R.string.room_leave_channel : R.string.room_leave_group;
+        new MaterialAlertDialogBuilder(activity)
+                .setTitle(label)
+                .setMessage(R.string.room_leave_confirmation)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(label, (dialog, which) -> {
+                    service.archiveConversation(conversation);
+                    onLeft.run();
+                })
+                .show();
+    }
+
+    private boolean isJoining(final Conversation conversation) {
+        return conversation.getAccount().getXmppConnection()
+                .getManager(eu.siacs.conversations.xmpp.manager.MultiUserChatManager.class)
+                .isJoinInProgress(conversation);
+    }
+
+    private int roomJoinError(final MucOptions.Error error) {
+        return switch (error) {
+            case NONE -> R.string.room_not_joined;
+            case NON_ANONYMOUS -> R.string.group_chat_will_make_your_jabber_id_public;
+            case PASSWORD_REQUIRED -> R.string.conference_requires_password;
+            case MEMBERS_ONLY -> R.string.conference_members_only;
+            case BANNED -> R.string.conference_banned;
+            case NICK_IN_USE -> R.string.nick_in_use;
+            case INVALID_NICK -> R.string.invalid_muc_nick;
+            case SERVER_NOT_FOUND -> R.string.remote_server_not_found;
+            case REMOTE_SERVER_TIMEOUT -> R.string.remote_server_timeout;
+            case RESOURCE_CONSTRAINT -> R.string.conference_resource_constraint;
+            case KICKED -> R.string.conference_kicked;
+            case SHUTDOWN -> R.string.conference_shutdown;
+            case TECHNICAL_PROBLEMS -> R.string.conference_technical_problems;
+            case DESTROYED -> R.string.conference_destroyed;
+            case UNKNOWN -> R.string.conference_unknown_error;
+            case NO_RESPONSE -> R.string.room_join_failed;
+        };
+    }
+
+    private void retryRoomJoin(final Conversation room) {
+        final var service = xmppConnectionService;
+        if (service == null || isJoining(room) || room.getMucOptions().online()
+                || room.getAccount().getStatus() != Account.State.ONLINE) {
+            return;
+        }
+        switch (room.getMucOptions().getError()) {
+            case NON_ANONYMOUS -> new MaterialAlertDialogBuilder(this)
+                    .setMessage(R.string.group_chat_will_make_your_jabber_id_public)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.join, (dialog, which) -> {
+                        room.setAttribute("accept_non_anonymous", true);
+                        service.updateConversation(room);
+                        service.joinMuc(room);
+                    })
+                    .show();
+            case PASSWORD_REQUIRED -> quickPasswordEdit("", value -> {
+                service.providePasswordForMuc(room, value);
+                return null;
+            });
+            case INVALID_NICK, NICK_IN_USE -> binding.editNickButton.performClick();
+            default -> service.joinMuc(room);
+        }
+    }
+
     @Override
     public boolean onOptionsItemSelected(MenuItem menuItem) {
         if (MenuDoubleTabUtil.shouldIgnoreTap()) {
@@ -316,8 +431,8 @@ public class ConferenceDetailsActivity extends XmppActivity
         }
         switch (menuItem.getItemId()) {
             case android.R.id.home:
-                finish();
-                break;
+                getOnBackPressedDispatcher().onBackPressed();
+                return true;
             case R.id.action_share_http:
                 shareLink(true);
                 break;
@@ -327,6 +442,16 @@ public class ConferenceDetailsActivity extends XmppActivity
             case R.id.action_save_as_bookmark:
                 saveAsBookmark();
                 break;
+            case R.id.action_join_room:
+                if (mConversation != null) {
+                    retryRoomJoin(mConversation);
+                }
+                return true;
+            case R.id.action_leave_room:
+                if (mConversation != null && xmppConnectionService != null) {
+                    confirmLeave(this, xmppConnectionService, mConversation, this::finish);
+                }
+                return true;
             case R.id.action_destroy_room:
                 destroyRoom();
                 break;
@@ -375,6 +500,8 @@ public class ConferenceDetailsActivity extends XmppActivity
         if (this.binding.mucEditor.getVisibility() == View.GONE) {
             final MucOptions mucOptions = mConversation.getMucOptions();
             this.binding.mucEditor.setVisibility(View.VISIBLE);
+            closeTopicEditor.setEnabled(true);
+            roomDetailsHost.updateEditorVisibility(true);
             this.binding.mucDisplay.setVisibility(View.GONE);
             this.binding.editMucNameButton.setImageResource(R.drawable.ic_cancel_24dp);
             this.binding.editMucNameButton.setContentDescription(getString(R.string.cancel));
@@ -415,6 +542,8 @@ public class ConferenceDetailsActivity extends XmppActivity
     }
 
     private void hideEditor() {
+        closeTopicEditor.setEnabled(false);
+        roomDetailsHost.updateEditorVisibility(false);
         this.binding.mucEditor.setVisibility(View.GONE);
         this.binding.mucDisplay.setVisibility(View.VISIBLE);
         this.binding.editMucNameButton.setImageResource(R.drawable.ic_edit_24dp);
@@ -482,6 +611,23 @@ public class ConferenceDetailsActivity extends XmppActivity
         final MenuItem destroy = menu.findItem(R.id.action_destroy_room);
         destroy.setTitle(groupChat ? R.string.destroy_room : R.string.destroy_channel);
         AccountUtils.showHideMenuItems(menu);
+        final var room = mConversation;
+        final var leave = menu.findItem(R.id.action_leave_room);
+        leave.setVisible(room != null);
+        if (room != null) {
+            leave.setTitle(room.getMucOptions().moderated() ? R.string.room_leave_channel : R.string.room_leave_group);
+        }
+        final var join = menu.findItem(R.id.action_join_room);
+        if (room != null) {
+            join.setTitle(switch (room.getMucOptions().getError()) {
+                case PASSWORD_REQUIRED -> R.string.enter_password;
+                case NICK_IN_USE, INVALID_NICK -> R.string.edit;
+                default -> R.string.room_join;
+            });
+        }
+        join.setVisible(room != null
+                && room.getAccount().getStatus() == Account.State.ONLINE
+                && !room.getMucOptions().online() && !isJoining(room));
         final MenuItem customNotifications = menu.findItem(R.id.action_custom_notifications);
         customNotifications.setVisible(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R);
         return super.onCreateOptionsMenu(menu);
@@ -571,15 +717,6 @@ public class ConferenceDetailsActivity extends XmppActivity
         }
     }
 
-    @Override
-    public void onBackPressed() {
-        if (this.binding.mucEditor.getVisibility() == View.VISIBLE) {
-            hideEditor();
-        } else {
-            super.onBackPressed();
-        }
-    }
-
     private void updateView() {
         invalidateOptionsMenu();
         if (mConversation == null) {
@@ -588,10 +725,15 @@ public class ConferenceDetailsActivity extends XmppActivity
         final MucOptions mucOptions = mConversation.getMucOptions();
         final User self = mucOptions.getSelf();
         final String account = mConversation.getAccount().getJid().asBareJid().toString();
-        setTitle(
-                mucOptions.isPrivateAndNonAnonymous()
-                        ? R.string.action_muc_details
-                        : R.string.channel_details);
+        roomDetailsHost.update(
+                mConversation.getName().toString(),
+                getString(mucOptions.moderated() ? R.string.channel_details : R.string.action_muc_details),
+                getString(mConversation.getAccount().getStatus() != Account.State.ONLINE
+                        ? R.string.room_account_offline
+                        : mucOptions.online() ? R.string.room_connected
+                        : isJoining(mConversation) ? R.string.joining_conference
+                        : roomJoinError(mucOptions.getError())),
+                mucOptions.getAvatar());
         this.binding.editMucNameButton.setVisibility(
                 (self.ranks(Affiliation.OWNER) || mucOptions.canChangeSubject())
                         ? View.VISIBLE
@@ -603,19 +745,17 @@ public class ConferenceDetailsActivity extends XmppActivity
         } else {
             this.binding.jid.setText(mConversation.getAddress().asBareJid().toString());
         }
-        AvatarWorkerTask.loadAvatar(
-                mConversation, binding.yourPhoto, R.dimen.avatar_on_details_screen_size);
         String roomName = mucOptions.getName();
         String subject = mucOptions.getSubject();
         final boolean hasTitle;
         if (Bookmark.printableValue(roomName)) {
             this.binding.mucTitle.setText(roomName);
-            this.binding.mucTitle.setVisibility(View.VISIBLE);
+            this.binding.mucTitle.setVisibility(View.GONE);
             hasTitle = true;
         } else if (!Bookmark.printableValue(subject)) {
             this.binding.mucTitle.setText(mConversation.getName());
             hasTitle = true;
-            this.binding.mucTitle.setVisibility(View.VISIBLE);
+            this.binding.mucTitle.setVisibility(View.GONE);
         } else {
             hasTitle = false;
             this.binding.mucTitle.setVisibility(View.GONE);
@@ -704,28 +844,45 @@ public class ConferenceDetailsActivity extends XmppActivity
             this.binding.notificationStatusButton.setImageResource(
                     R.drawable.ic_notifications_none_24dp);
         }
-        this.binding.users.post(
-                () -> {
-                    final var list =
-                            mucOptions.getUsersPreview(
-                                    GridManager.getCurrentColumnCount(binding.users));
-                    this.mUserPreviewAdapter.submitList(list);
-                });
         final var userCount = mucOptions.getUserCount();
         this.binding.invite.setVisibility(mucOptions.canInvite() ? View.VISIBLE : View.GONE);
-        this.binding.showUsers.setVisibility(userCount == 0 ? View.GONE : View.VISIBLE);
-        this.binding.showUsers.setText(
-                getResources().getQuantityString(R.plurals.view_users, userCount, userCount));
-        this.binding.usersWrapper.setVisibility(
-                userCount > 0 || mucOptions.canInvite() ? View.VISIBLE : View.GONE);
-        if (userCount == 0) {
-            this.binding.noUsersHints.setText(
-                    mucOptions.isPrivateAndNonAnonymous()
-                            ? R.string.no_users_hint_group_chat
-                            : R.string.no_users_hint_channel);
-            this.binding.noUsersHints.setVisibility(View.VISIBLE);
+        if (mucOptions.nonanonymous()) {
+            // Room already broadcasts real JIDs to every occupant via presence (whois=anyone) —
+            // that covers private groups AND non-anonymous public group chats alike — so showing
+            // the roster preview/browse flow here doesn't expose anything the protocol doesn't
+            // already hand out to every occupant.
+            this.binding.users.post(
+                    () -> {
+                        final var list =
+                                mucOptions.getUsersPreview(
+                                        GridManager.getCurrentColumnCount(binding.users));
+                        this.mUserPreviewAdapter.submitList(list);
+                    });
+            this.binding.users.setVisibility(View.VISIBLE);
+            this.binding.showUsers.setVisibility(userCount == 0 ? View.GONE : View.VISIBLE);
+            this.binding.showUsers.setText(
+                    getResources().getQuantityString(R.plurals.view_users, userCount, userCount));
+            this.binding.usersWrapper.setVisibility(
+                    userCount > 0 || mucOptions.canInvite() ? View.VISIBLE : View.GONE);
+            if (userCount == 0) {
+                this.binding.noUsersHints.setText(
+                        mucOptions.isPrivateAndNonAnonymous()
+                                ? R.string.no_users_hint_group_chat
+                                : R.string.no_users_hint_channel);
+                this.binding.noUsersHints.setVisibility(View.VISIBLE);
+            } else {
+                this.binding.noUsersHints.setVisibility(View.GONE);
+            }
         } else {
-            this.binding.noUsersHints.setVisibility(View.GONE);
+            // Semi-anonymous room (whois=moderators): nobody — not even the owner — gets a
+            // browsable list of who's joined. People didn't sign up to be listed, and moderation
+            // (ban/promote) doesn't need a roster to work; it can act on whoever sent a message.
+            this.mUserPreviewAdapter.submitList(Collections.emptyList());
+            this.binding.users.setVisibility(View.GONE);
+            this.binding.showUsers.setVisibility(View.GONE);
+            this.binding.noUsersHints.setText(R.string.channel_members_hidden);
+            this.binding.noUsersHints.setVisibility(View.VISIBLE);
+            this.binding.usersWrapper.setVisibility(View.VISIBLE);
         }
     }
 

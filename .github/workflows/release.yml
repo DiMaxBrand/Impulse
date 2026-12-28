@@ -12,12 +12,25 @@ on:
         required: false
         type: boolean
         default: true
+      title:
+        description: 'Bilingual release title. Required: RU: ... followed by EN: ... on the next line.'
+        required: true
+        type: string
+      description:
+        description: 'Bilingual release notes. Required: Russian ## Что нового, then English ## What''s new.'
+        required: true
+        type: string
 
 jobs:
   release:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+    env:
+      INPUT_VERSION_NAME: ${{ inputs.version_name }}
+      INPUT_TITLE: ${{ inputs.title }}
+      INPUT_DESCRIPTION: ${{ inputs.description }}
 
     steps:
       - name: Checkout
@@ -25,8 +38,8 @@ jobs:
 
       - name: Extract version name
         run: |
-          if [ -n "${{ inputs.version_name }}" ]; then
-            VERSION="${{ inputs.version_name }}"
+          if [ -n "$INPUT_VERSION_NAME" ]; then
+            VERSION="$INPUT_VERSION_NAME"
           else
             VERSION=$(grep 'val appVersion' build.gradle.kts | sed 's/.*"\(.*\)".*/\1/' | cut -d'+' -f1)
           fi
@@ -37,6 +50,19 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
+          # Official setup-java caching (keyed on build.gradle.kts/settings.gradle.kts/gradle
+          # wrapper hashes, restored automatically) -- every release run was spinning up a fresh
+          # VM and re-downloading every Gradle/Maven dependency from scratch, with no caching
+          # anywhere in this workflow. A cache miss (dependency change) just falls back to a
+          # normal download, so this has no downside, only a potential few-minutes-per-run win.
+          cache: gradle
+
+      - name: Prepare Gradle
+        run: |
+          if ! ./gradlew --version; then
+            python3 .github/scripts/prepare_gradle.py
+            ./gradlew --version
+          fi
 
       - name: Decode keystore
         run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > keystore.jks
@@ -50,7 +76,7 @@ jobs:
           EOF
 
       - name: Build signed release APK
-        run: ./gradlew assembleConversationsFreeRelease
+        run: ./gradlew --init-script .github/scripts/ci-repositories.init.gradle assembleConversationsFreeRelease
 
       - name: Create and push git tag
         run: |
@@ -67,8 +93,44 @@ jobs:
           if [ "${{ inputs.prerelease }}" = "true" ]; then
             PRERELEASE_FLAG="--prerelease"
           fi
+
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          printf '%s\n' "$INPUT_DESCRIPTION" > "$NOTES_FILE"
+
+          APK_ASSETS=("build/outputs/apk/conversationsFree/release/Impulse_arm64.apk")
+
           gh release create "${{ env.VERSION }}" \
             $PRERELEASE_FLAG \
-            --title "Impulse ${{ env.VERSION }}" \
-            --generate-notes \
-            "build/outputs/apk/conversationsFree/release/Impulse_arm64.apk"
+            --title "$INPUT_TITLE" \
+            --notes-file "$NOTES_FILE" \
+            "${APK_ASSETS[@]}"
+
+      - name: Summarize step timings
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --paginate \
+            | python3 -c '
+          import json, os, sys
+          from datetime import datetime
+
+          def parse(value):
+              return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+          payload = json.load(sys.stdin)
+          lines = ["## Release workflow step timings", "", "| Step | Duration |", "|---|---:|"]
+          for job in payload.get("jobs", []):
+              for step in job.get("steps", []):
+                  start, end = step.get("started_at"), step.get("completed_at")
+                  if not start or not end:
+                      continue
+                  seconds = max(0, int((parse(end) - parse(start)).total_seconds()))
+                  name = step.get("name", "Unnamed step")
+                  lines.append(f"| {name} | {seconds // 60}m {seconds % 60}s |")
+          if len(lines) == 4:
+              lines.append("| No completed step timings available | — |")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          '

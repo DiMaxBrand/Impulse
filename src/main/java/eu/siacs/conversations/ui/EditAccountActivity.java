@@ -9,7 +9,6 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
-import android.preference.PreferenceManager;
 import android.provider.Settings;
 import android.security.KeyChain;
 import android.security.KeyChainAliasCallback;
@@ -30,8 +29,8 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.databinding.DataBindingUtil;
@@ -76,7 +75,6 @@ import eu.siacs.conversations.ui.util.SoftKeyboardUtils;
 import eu.siacs.conversations.utils.Compatibility;
 import eu.siacs.conversations.utils.CryptoHelper;
 import eu.siacs.conversations.utils.Resolver;
-import eu.siacs.conversations.utils.SignupUtils;
 import eu.siacs.conversations.utils.TorServiceUtils;
 import eu.siacs.conversations.utils.UIHelper;
 import eu.siacs.conversations.xmpp.Jid;
@@ -124,6 +122,15 @@ public class EditAccountActivity extends OmemoActivity
     private AlertDialog mCaptchaDialog = null;
     private Jid jidToEdit;
     private boolean mInitMode = false;
+    private final OnBackPressedCallback abandonAccountSetup = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
+            deleteAccountAndReturnIfNecessary();
+            setEnabled(false);
+            getOnBackPressedDispatcher().onBackPressed();
+        }
+    };
+
     private Boolean mForceRegister = null;
     private boolean mUsernameMode = false;
     private boolean mShowOptions = false;
@@ -170,6 +177,7 @@ public class EditAccountActivity extends OmemoActivity
     private MiniUri.Xmpp pendingUri = null;
     private boolean mUseTor;
     private ActivityEditAccountBinding binding;
+
     private final OnClickListener mSaveButtonClickListener =
             new OnClickListener() {
 
@@ -479,12 +487,6 @@ public class EditAccountActivity extends OmemoActivity
         return super.onNavigateUp();
     }
 
-    @Override
-    public void onBackPressed() {
-        deleteAccountAndReturnIfNecessary();
-        super.onBackPressed();
-    }
-
     private void deleteAccountAndReturnIfNecessary() {
         if (mInitMode
                 && mAccount != null
@@ -716,6 +718,9 @@ public class EditAccountActivity extends OmemoActivity
                 (v) -> {
                     requestPermissionAndScanQrCode();
                 });
+
+        // Normal account editing can use the system animation. Initial setup needs cleanup.
+        getOnBackPressedDispatcher().addCallback(this, abandonAccountSetup);
     }
 
     private void onEditYourNameClicked(View view) {
@@ -823,6 +828,7 @@ public class EditAccountActivity extends OmemoActivity
                             : null;
             Log.d(Config.LOGTAG, "force register=" + mForceRegister);
             this.mInitMode = init || this.jidToEdit == null;
+            abandonAccountSetup.setEnabled(this.mInitMode);
             // Enable username mode when in init (onboarding) mode with hardcoded on-chat.ru
             if (this.mInitMode && this.jidToEdit == null) {
                 this.mUsernameMode = true;
@@ -919,6 +925,7 @@ public class EditAccountActivity extends OmemoActivity
                 this.mAccount =
                         xmppConnectionService.findAccountByJid(Jid.of(mSavedInstanceAccount));
                 this.mInitMode = mSavedInstanceInit;
+                abandonAccountSetup.setEnabled(this.mInitMode);
                 init = false;
             } catch (IllegalArgumentException e) {
                 this.mAccount = null;
@@ -1105,11 +1112,10 @@ public class EditAccountActivity extends OmemoActivity
     }
 
     private void changePresence() {
-        SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);
-        boolean manualStatus =
-                sharedPreferences.getBoolean(
-                        AppSettings.MANUALLY_CHANGE_PRESENCE,
-                        getResources().getBoolean(R.bool.manually_change_presence));
+        // Routed through AppSettings (currently hardcoded false — see
+        // AppSettings.isUserManagedAvailability()) instead of reading the raw preference
+        // directly, so this picker stays hidden even if the underlying pref is ever true.
+        boolean manualStatus = new AppSettings(this).isUserManagedAvailability();
         final MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this);
         final DialogPresenceBinding binding =
                 DataBindingUtil.inflate(getLayoutInflater(), R.layout.dialog_presence, null, false);
@@ -1221,8 +1227,7 @@ public class EditAccountActivity extends OmemoActivity
         final String displayName = mAccount.getDisplayName();
         updateDisplayName(displayName);
 
-        final boolean togglePassword =
-                !mAccount.isOptionSet(Account.OPTION_LOGGED_IN_SUCCESSFULLY);
+        final boolean togglePassword = !mAccount.isOptionSet(Account.OPTION_LOGGED_IN_SUCCESSFULLY);
         final boolean neverLoggedIn =
                 !mAccount.isOptionSet(Account.OPTION_LOGGED_IN_SUCCESSFULLY)
                         && QuickConversationsService.isConversations();

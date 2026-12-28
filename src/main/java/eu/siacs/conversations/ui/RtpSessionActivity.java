@@ -11,6 +11,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.opengl.GLException;
 import android.os.Build;
 import android.os.Bundle;
@@ -22,13 +23,16 @@ import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Toast;
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import androidx.annotation.StringRes;
 import androidx.databinding.DataBindingUtil;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import com.google.common.base.Optional;
 import com.google.common.base.Preconditions;
@@ -47,9 +51,10 @@ import eu.siacs.conversations.entities.Conversation;
 import eu.siacs.conversations.services.CallIntegration;
 import eu.siacs.conversations.services.CallIntegrationConnectionService;
 import eu.siacs.conversations.services.XmppConnectionService;
-import eu.siacs.conversations.ui.util.AvatarWorkerTask;
 import eu.siacs.conversations.ui.util.MainThreadExecutor;
 import eu.siacs.conversations.ui.util.Rationals;
+import eu.siacs.conversations.ui.widget.BlackFrameDetector;
+import eu.siacs.conversations.ui.widget.TextureViewRenderer;
 import eu.siacs.conversations.utils.PermissionUtils;
 import eu.siacs.conversations.utils.TimeFrameUtils;
 import eu.siacs.conversations.xmpp.Jid;
@@ -67,12 +72,11 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import org.webrtc.RendererCommon;
-import org.webrtc.SurfaceViewRenderer;
 import org.webrtc.VideoTrack;
 
 public class RtpSessionActivity extends XmppActivity
         implements XmppConnectionService.OnJingleRtpConnectionUpdate,
-                eu.siacs.conversations.ui.widget.SurfaceViewRenderer.OnAspectRatioChanged {
+                eu.siacs.conversations.ui.widget.TextureViewRenderer.OnAspectRatioChanged {
 
     public static final String EXTRA_WITH = "with";
     public static final String EXTRA_SESSION_ID = "session_id";
@@ -132,6 +136,145 @@ public class RtpSessionActivity extends XmppActivity
     private PowerManager.WakeLock mProximityWakeLock;
 
     private final Handler mHandler = new Handler();
+    private final IncomingCallState incomingCallState = new IncomingCallState();
+    private static final String CALL_UI_PREFS = "call_ui";
+    private static final String PREF_SLIDER_USED = "slider_used";
+    private static final String PREF_SLIDER_HINT_SHOWN = "slider_hint_shown";
+    private static final int SLIDER_HINT_MAX_SHOWS = 2;
+    private boolean sliderHintCounted = false;
+    // True while the Compose call layer (IncomingCallScreen.kt) is showing: the incoming-call
+    // slider, and for audio calls the whole live call. The View buttons stay for video calls.
+    private boolean composeCallLayerActive = false;
+    private boolean avatarRequested = false;
+    // Remembered because the connection is already gone by the time an end card is drawn.
+    private boolean lastMediaAudioOnly = false;
+    private boolean lastMediaHasVideo = false;
+
+    // Full-screen video: the Compose layer extends under the (now hidden) app bar.
+    private void applyVideoChrome(final boolean videoFull) {
+        final var params =
+                (android.widget.RelativeLayout.LayoutParams)
+                        binding.incomingCallCompose.getLayoutParams();
+        if (videoFull) {
+            params.removeRule(android.widget.RelativeLayout.BELOW);
+            binding.appBarLayout.setVisibility(View.GONE);
+            binding.usingAccount.setVisibility(View.GONE);
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        } else {
+            params.addRule(android.widget.RelativeLayout.BELOW, R.id.app_bar_layout);
+            if (videoChromeApplied) {
+                binding.appBarLayout.setVisibility(isPictureInPicture() ? View.GONE : View.VISIBLE);
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            }
+        }
+        videoChromeApplied = videoFull;
+        binding.incomingCallCompose.setLayoutParams(params);
+    }
+
+    private boolean videoChromeApplied = false;
+
+    // The other party for the avatar. While an outgoing call is still only a proposal there is no
+    // session to ask (getWith() throws), so fall back to the account and jid the call was
+    // started with. That gap is why the avatar was missing at the start of outgoing calls.
+    private Contact findContactForAvatar() {
+        try {
+            return getWith();
+        } catch (final IllegalStateException e) {
+            // fall through to the intent
+        }
+        try {
+            final Intent intent = getIntent();
+            final Account account = extractAccount(intent);
+            final String with = intent == null ? null : intent.getStringExtra(EXTRA_WITH);
+            if (account == null || with == null) {
+                return null;
+            }
+            return account.getRoster().getContact(Jid.of(with));
+        } catch (final RuntimeException e) {
+            return null;
+        }
+    }
+
+    private boolean isVideoCall() {
+        try {
+            final boolean video = requireOngoingRtpSession().getMedia().contains(Media.VIDEO);
+            lastMediaHasVideo = video;
+            return video;
+        } catch (final IllegalStateException e) {
+            return lastMediaHasVideo;
+        }
+    }
+
+    private void toggleCameraFromCompose() {
+        try {
+            if (requireRtpConnection().isVideoEnabled()) {
+                disableVideo(null);
+            } else {
+                enableVideo(null);
+            }
+        } catch (final IllegalStateException e) {
+            Toast.makeText(this, R.string.could_not_modify_call, Toast.LENGTH_SHORT).show();
+        }
+        hideLegacyCallButtons();
+        refreshVideoPresence();
+    }
+
+    // Which of the two videos currently has a picture, for the Compose layer.
+    // "Has a picture" is stricter than "has a track": a camera that was switched off keeps its
+    // track and just sends black. Ours we know; theirs the detector notices from the frames.
+    private void refreshVideoPresence() {
+        boolean localOn = getLocalVideoTrack().isPresent();
+        if (localOn) {
+            try {
+                localOn = requireRtpConnection().isVideoEnabled();
+            } catch (final IllegalStateException e) {
+                localOn = false;
+            }
+        }
+        final boolean remoteOn = getRemoteVideoTrack().isPresent() && !remoteCameraOff;
+        incomingCallState.setVideoPresence(remoteOn, localOn);
+    }
+
+    private volatile boolean remoteCameraOff = false;
+    private final BlackFrameDetector remoteBlackDetector =
+            new BlackFrameDetector(
+                    black -> {
+                        remoteCameraOff = black;
+                        runOnUiThread(this::refreshVideoPresence);
+                    });
+
+    private Runnable secondaryCallAction = null;
+
+    // Shows the "slide to answer" hint for someone's first couple of incoming calls only, and
+    // never again once they have actually used the slider -- so regulars never see it.
+    private void updateSliderHint() {
+        final var prefs = getSharedPreferences(CALL_UI_PREFS, MODE_PRIVATE);
+        final int shown = prefs.getInt(PREF_SLIDER_HINT_SHOWN, 0);
+        final boolean show =
+                !prefs.getBoolean(PREF_SLIDER_USED, false) && shown < SLIDER_HINT_MAX_SHOWS;
+        if (show && !sliderHintCounted) {
+            sliderHintCounted = true;
+            prefs.edit().putInt(PREF_SLIDER_HINT_SHOWN, shown + 1).apply();
+        }
+        incomingCallState.setHintVisible(show);
+    }
+
+    // Same idea for the "slide to switch to video" request: first couple of times only, and
+    // never again once the slider has been used.
+    private boolean switchHintWanted() {
+        final var prefs = getSharedPreferences(CALL_UI_PREFS, MODE_PRIVATE);
+        final int shown = prefs.getInt("switch_hint_shown", 0);
+        final boolean show =
+                !prefs.getBoolean("switch_used", false) && shown < SLIDER_HINT_MAX_SHOWS;
+        if (show && !switchHintCounted) {
+            switchHintCounted = true;
+            prefs.edit().putInt("switch_hint_shown", shown + 1).apply();
+        }
+        return show;
+    }
+
+    private boolean switchHintCounted = false;
+
     private final Runnable mTickExecutor =
             new Runnable() {
                 @Override
@@ -157,7 +300,7 @@ public class RtpSessionActivity extends XmppActivity
     }
 
     private static void addSink(
-            final VideoTrack videoTrack, final SurfaceViewRenderer surfaceViewRenderer) {
+            final VideoTrack videoTrack, final TextureViewRenderer surfaceViewRenderer) {
         try {
             videoTrack.addSink(surfaceViewRenderer);
         } catch (final IllegalStateException e) {
@@ -171,17 +314,117 @@ public class RtpSessionActivity extends XmppActivity
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow()
-                .addFlags(
-                        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                                | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
-                                | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // Show-over-lock-screen used to go entirely through the deprecated WindowManager
+        // .LayoutParams flags (FLAG_DISMISS_KEYGUARD/FLAG_SHOW_WHEN_LOCKED/FLAG_TURN_SCREEN_ON),
+        // which Android itself deprecated as of API 27 in favor of the per-Activity methods
+        // below -- some OEM skins (Samsung's One UI reportedly among them) don't reliably honor
+        // the old flags for showing an activity over a *secure* lock screen, even though the
+        // notification/sound still comes through fine, which is exactly the "audio plays, call
+        // screen never appears" symptom this fixes. Guarded rather than assumed unconditional,
+        // even though minSdk is already past API 27, so the legacy path stays available as a
+        // fallback if minSdk is ever lowered.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+            final var keyguardManager = getSystemService(android.app.KeyguardManager.class);
+            if (keyguardManager != null) {
+                keyguardManager.requestDismissKeyguard(this, null);
+            }
+        } else {
+            getWindow()
+                    .addFlags(
+                            WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+                                    | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        }
         this.binding = DataBindingUtil.setContentView(this, R.layout.activity_rtp_session);
-        this.binding.remoteVideo.setOnClickListener(this::onVideoScreenClick);
-        this.binding.localVideo.setOnClickListener(this::onVideoScreenClick);
+        // The Compose call layer hosts the two renderers (and handles taps on them), so take
+        // them out of the View layout.
+        for (final View video : new View[] {this.binding.remoteVideo, this.binding.localVideo}) {
+            if (video.getParent() instanceof ViewGroup parent) {
+                parent.removeView(video);
+            }
+            video.setClickable(false);
+        }
+        this.incomingCallState.setVideoViews(this.binding.remoteVideo, this.binding.localVideo);
+        this.incomingCallState.setOnToggleCamera(this::toggleCameraFromCompose);
+        this.incomingCallState.setOnFlipCamera(
+                () -> {
+                    switchCamera(null);
+                    hideLegacyCallButtons();
+                });
         setSupportActionBar(binding.toolbar);
         Activities.setStatusAndNavigationBarColors(this, binding.getRoot());
+        this.incomingCallState.setOnAccept(this::requestPermissionsAndAcceptCall);
+        this.incomingCallState.setOnDecline(() -> rejectCall(null));
+        this.incomingCallState.setOnHangUp(this::endCall);
+        this.incomingCallState.setOnSwitchToVideo(this::requestPermissionAndSwitchToVideo);
+        this.incomingCallState.setOnSwitchAccept(
+                () -> {
+                    try {
+                        acceptContentAdd(getPendingContentAddition());
+                    } catch (final IllegalStateException e) {
+                        Toast.makeText(this, R.string.could_not_modify_call, Toast.LENGTH_SHORT)
+                                .show();
+                    }
+                });
+        this.incomingCallState.setOnSwitchDecline(
+                () -> {
+                    try {
+                        rejectContentAdd(null);
+                    } catch (final IllegalStateException e) {
+                        Toast.makeText(this, R.string.could_not_modify_call, Toast.LENGTH_SHORT)
+                                .show();
+                    }
+                });
+        this.incomingCallState.setOnSwitchUsed(
+                () ->
+                        getSharedPreferences(CALL_UI_PREFS, MODE_PRIVATE)
+                                .edit()
+                                .putBoolean("switch_used", true)
+                                .apply());
+        this.incomingCallState.setOnExit(() -> exit(null));
+        this.incomingCallState.setOnSecondary(
+                () -> {
+                    if (secondaryCallAction != null) {
+                        secondaryCallAction.run();
+                    }
+                });
+        this.incomingCallState.setOnToggleMic(this::toggleMicrophoneFromCompose);
+        this.incomingCallState.setOnAudioOutput(this::onAudioOutputPressed);
+        this.incomingCallState.setOnSliderUsed(
+                () -> {
+                    getSharedPreferences(CALL_UI_PREFS, MODE_PRIVATE)
+                            .edit()
+                            .putBoolean(PREF_SLIDER_USED, true)
+                            .apply();
+                    incomingCallState.setHintVisible(false);
+                });
+        IncomingCallHelper.setup(this.binding.incomingCallCompose, this.incomingCallState);
+
+        // Predictive back: OnBackPressedCallback instead of overriding the deprecated
+        // onBackPressed() lets the system show its live back-gesture preview/animation. Still
+        // needs to intercept unconditionally (an ongoing call switches to picture-in-picture
+        // instead of leaving the screen; otherwise the call is ended) rather than falling through
+        // to the default finish() behavior.
+        getOnBackPressedDispatcher()
+                .addCallback(
+                        this,
+                        new OnBackPressedCallback(true) {
+                            @Override
+                            public void handleOnBackPressed() {
+                                if (isConnected()) {
+                                    if (switchToPictureInPicture()) {
+                                        return;
+                                    }
+                                } else {
+                                    endCall();
+                                }
+                                setEnabled(false);
+                                getOnBackPressedDispatcher().onBackPressed();
+                            }
+                        });
     }
 
     private void onVideoScreenClick(final View view) {
@@ -637,23 +880,12 @@ public class RtpSessionActivity extends XmppActivity
         final Optional<VideoTrack> remoteVideo = jingleRtpConnection.getRemoteVideoTrack();
         if (remoteVideo.isPresent()) {
             remoteVideo.get().removeSink(binding.remoteVideo);
+            remoteVideo.get().removeSink(remoteBlackDetector);
         }
         final Optional<VideoTrack> localVideo = jingleRtpConnection.getLocalVideoTrack();
         if (localVideo.isPresent()) {
             localVideo.get().removeSink(binding.localVideo);
         }
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (isConnected()) {
-            if (switchToPictureInPicture()) {
-                return;
-            }
-        } else {
-            endCall();
-        }
-        super.onBackPressed();
     }
 
     @Override
@@ -761,9 +993,15 @@ public class RtpSessionActivity extends XmppActivity
             final JingleManager.TerminatedRtpSession terminatedRtpSession =
                     jingleManager.getTerminalSessionState(with, sessionId);
             if (terminatedRtpSession == null) {
-                throw new IllegalStateException(
+                // The call is long gone (e.g. the screen was reopened from recents or a stale
+                // notification after it ended). There is nothing to show, so just leave -- this
+                // used to crash the app.
+                Log.w(
+                        Config.LOGTAG,
                         "failed to initialize activity with running rtp session. session not"
-                                + " found");
+                                + " found. finishing");
+                finish();
+                return true;
             }
             initializeWithTerminatedSessionState(account, with, terminatedRtpSession);
             return true;
@@ -830,7 +1068,7 @@ public class RtpSessionActivity extends XmppActivity
         setIntent(intent);
     }
 
-    private void ensureSurfaceViewRendererIsSetup(final SurfaceViewRenderer surfaceViewRenderer) {
+    private void ensureSurfaceViewRendererIsSetup(final TextureViewRenderer surfaceViewRenderer) {
         surfaceViewRenderer.setVisibility(View.VISIBLE);
         try {
             surfaceViewRenderer.init(requireRtpConnection().getEglBaseContext(), null);
@@ -890,6 +1128,8 @@ public class RtpSessionActivity extends XmppActivity
                     throw new IllegalStateException(
                             String.format("State %s has not been handled in UI", state));
         }
+        // The Compose layer shows the very same text the toolbar title does.
+        incomingCallState.setStatusText(String.valueOf(getTitle()));
     }
 
     private void updateVerifiedShield(final boolean verified) {
@@ -905,27 +1145,85 @@ public class RtpSessionActivity extends XmppActivity
     }
 
     private void updateIncomingCallScreen(final RtpEndUserState state, final Contact contact) {
-        if (state == RtpEndUserState.INCOMING_CALL || state == RtpEndUserState.ACCEPTING_CALL) {
-            final boolean show = getResources().getBoolean(R.bool.is_portrait_mode);
-            if (show) {
-                binding.contactPhoto.setVisibility(View.VISIBLE);
-                if (contact == null) {
-                    AvatarWorkerTask.loadAvatar(
-                            getWith(), binding.contactPhoto, R.dimen.publish_avatar_size);
-                } else {
-                    AvatarWorkerTask.loadAvatar(
-                            contact, binding.contactPhoto, R.dimen.publish_avatar_size);
-                }
-            } else {
-                binding.contactPhoto.setVisibility(View.GONE);
+        final boolean incoming = state == RtpEndUserState.INCOMING_CALL;
+        final boolean videoCall = isVideoCall();
+        // The other side asking to add video to an audio call brings the slider back.
+        final boolean switchRequest = state == RtpEndUserState.INCOMING_CONTENT_ADD && !videoCall;
+        final boolean live = STATES_SHOWING_SPEAKER_CONFIGURATION.contains(state) || switchRequest;
+        incomingCallState.setSwitchRequest(switchRequest, switchRequest && switchHintWanted());
+        // A call that ended without (or after losing) a connection is shown by the same layer:
+        // exit on the left, retry / voicemail on the right.
+        final boolean endedCall = END_CARD.contains(state);
+        composeCallLayerActive = incoming || live || endedCall;
+        incomingCallState.setVideoCall(videoCall);
+        incomingCallState.setSystemPip(isPictureInPicture());
+        // Video: the layer takes the whole screen (no app bar, system bars out of the way).
+        final boolean videoFull = live && videoCall;
+        applyVideoChrome(videoFull);
+        if (endedCall) {
+            final boolean voicemail =
+                    state == RtpEndUserState.DECLINED_OR_BUSY
+                            || state == RtpEndUserState.CONTACT_OFFLINE;
+            secondaryCallAction = voicemail ? () -> recordVoiceMail(null) : () -> retry(null);
+            incomingCallState.setEndMode(
+                    true,
+                    voicemail ? R.drawable.ic_voicemail_24dp : R.drawable.ic_replay_24dp,
+                    getString(voicemail ? R.string.record_voice_mail : R.string.try_again));
+            incomingCallState.setDurationText("");
+        } else {
+            incomingCallState.setEndMode(false, R.drawable.ic_replay_24dp, "");
+        }
+        if (composeCallLayerActive) {
+            // The Compose layer replaces the old static photo, the accept/reject FABs and, for
+            // audio calls, the in-call buttons.
+            binding.contactPhoto.setVisibility(View.GONE);
+            binding.incomingCallCompose.setVisibility(View.VISIBLE);
+            incomingCallState.setVisible(true);
+            incomingCallState.setSliderVisible(incoming);
+            incomingCallState.setEstablished(STATES_CONSIDERED_CONNECTED.contains(state));
+            incomingCallState.setReconnecting(state == RtpEndUserState.RECONNECTING);
+            if (incoming) {
+                updateSliderHint();
             }
+            if (!avatarRequested) {
+                final Contact avatarContact = contact != null ? contact : findContactForAvatar();
+                if (avatarContact != null) {
+                    avatarRequested = true;
+                    new Thread(
+                                    () -> {
+                                        final Bitmap avatar =
+                                                avatarService().get(avatarContact, 1024, false);
+                                        if (avatar == null) {
+                                            // try again on the next update
+                                            avatarRequested = false;
+                                            return;
+                                        }
+                                        final String avatarKey =
+                                                AvatarSegmenter.INSTANCE.key(avatarContact);
+                                        runOnUiThread(
+                                                () -> {
+                                                    incomingCallState.setAvatarKey(avatarKey);
+                                                    incomingCallState.setAvatar(avatar);
+                                                });
+                                    })
+                            .start();
+                }
+            }
+            hideLegacyCallButtons();
+            refreshComposeCallControls();
+        }
+        if (state == RtpEndUserState.INCOMING_CALL || state == RtpEndUserState.ACCEPTING_CALL) {
             final Account account = contact == null ? getWith().getAccount() : contact.getAccount();
-            binding.usingAccount.setVisibility(View.VISIBLE);
+            binding.usingAccount.setVisibility(videoFull ? View.GONE : View.VISIBLE);
             binding.usingAccount.setText(
                     getString(R.string.using_account, account.getJid().asBareJid().toString()));
         } else {
             binding.usingAccount.setVisibility(View.GONE);
             binding.contactPhoto.setVisibility(View.GONE);
+        }
+        if (!composeCallLayerActive) {
+            binding.incomingCallCompose.setVisibility(View.GONE);
+            incomingCallState.setVisible(false);
         }
     }
 
@@ -959,6 +1257,10 @@ public class RtpSessionActivity extends XmppActivity
             final RtpEndUserState state,
             final Set<Media> media,
             final ContentAddition contentAddition) {
+        if (!media.isEmpty()) {
+            lastMediaAudioOnly = Media.audioOnly(media);
+            lastMediaHasVideo = media.contains(Media.VIDEO);
+        }
         if (state == RtpEndUserState.ENDING_CALL
                 || isPictureInPicture()
                 || this.buttonsHiddenAfterTimeout) {
@@ -966,15 +1268,10 @@ public class RtpSessionActivity extends XmppActivity
             this.binding.endCall.setVisibility(View.INVISIBLE);
             this.binding.acceptCall.setVisibility(View.INVISIBLE);
         } else if (state == RtpEndUserState.INCOMING_CALL) {
-            this.binding.rejectCall.setContentDescription(getString(R.string.dismiss_call));
-            this.binding.rejectCall.setOnClickListener(this::rejectCall);
-            this.binding.rejectCall.setImageResource(R.drawable.ic_call_end_24dp);
-            this.binding.rejectCall.setVisibility(View.VISIBLE);
+            // Answer/decline lives in the Compose slider (IncomingCallScreen.kt).
+            this.binding.rejectCall.setVisibility(View.INVISIBLE);
             this.binding.endCall.setVisibility(View.INVISIBLE);
-            this.binding.acceptCall.setContentDescription(getString(R.string.answer_call));
-            this.binding.acceptCall.setOnClickListener(this::acceptCall);
-            this.binding.acceptCall.setImageResource(R.drawable.ic_call_24dp);
-            this.binding.acceptCall.setVisibility(View.VISIBLE);
+            this.binding.acceptCall.setVisibility(View.INVISIBLE);
         } else if (state == RtpEndUserState.INCOMING_CONTENT_ADD) {
             this.binding.rejectCall.setContentDescription(
                     getString(R.string.reject_switch_to_video));
@@ -1043,8 +1340,75 @@ public class RtpSessionActivity extends XmppActivity
                 requireRtpConnection().getEndUserState(), requireRtpConnection().getMedia());
     }
 
-    @SuppressLint("RestrictedApi")
     private void updateInCallButtonConfiguration(
+            final RtpEndUserState state, final Set<Media> media) {
+        updateInCallButtonConfigurationLegacy(state, media);
+        // The Compose call layer owns these controls for audio calls; the View buttons above
+        // keep doing the work for video calls.
+        hideLegacyCallButtons();
+        refreshComposeCallControls();
+    }
+
+    private void hideLegacyCallButtons() {
+        if (!composeCallLayerActive) {
+            return;
+        }
+        this.binding.rejectCall.setVisibility(View.INVISIBLE);
+        this.binding.acceptCall.setVisibility(View.INVISIBLE);
+        this.binding.endCall.setVisibility(View.INVISIBLE);
+        this.binding.inCallActionLeft.setVisibility(View.GONE);
+        this.binding.inCallActionRight.setVisibility(View.GONE);
+        this.binding.inCallActionFarRight.setVisibility(View.GONE);
+    }
+
+    private boolean isAudioOnlyCall() {
+        try {
+            final boolean audioOnly = Media.audioOnly(requireOngoingRtpSession().getMedia());
+            lastMediaAudioOnly = audioOnly;
+            return audioOnly;
+        } catch (final IllegalStateException e) {
+            return lastMediaAudioOnly;
+        }
+    }
+
+    private static int audioIconFor(final CallIntegration.AudioDevice device) {
+        return switch (device) {
+            case EARPIECE -> R.drawable.ic_volume_off_24dp;
+            case WIRED_HEADSET -> R.drawable.ic_headset_mic_24dp;
+            case BLUETOOTH -> R.drawable.ic_bluetooth_audio_24dp;
+            default -> R.drawable.ic_volume_up_24dp;
+        };
+    }
+
+    // Pushes the live-call facts (mic, audio route, duration) into the Compose layer.
+    private void refreshComposeCallControls() {
+        if (!composeCallLayerActive) {
+            return;
+        }
+        incomingCallState.setCanSwitchToVideo(isSwitchToVideoVisible());
+        try {
+            final var ongoing = requireOngoingRtpSession();
+            if (ongoing instanceof JingleRtpConnection connection) {
+                incomingCallState.setMicOn(connection.isMicrophoneEnabled());
+            }
+            final var callIntegration = ongoing.getCallIntegration();
+            incomingCallState.setAudioIcon(audioIconFor(callIntegration.getSelectedAudioDevice()));
+            incomingCallState.setAudioChoices(callIntegration.getAudioDevices().size());
+        } catch (final IllegalStateException e) {
+            // no session (yet) -- the layer keeps its previous values
+        }
+    }
+
+    private void toggleMicrophoneFromCompose() {
+        try {
+            setMicrophoneEnabled(!requireRtpConnection().isMicrophoneEnabled());
+        } catch (final IllegalStateException e) {
+            Toast.makeText(this, R.string.could_not_modify_call, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @SuppressLint("RestrictedApi")
+    private void updateInCallButtonConfigurationLegacy(
             final RtpEndUserState state, final Set<Media> media) {
         final var showButtons = !isPictureInPicture() && !buttonsHiddenAfterTimeout;
         if (STATES_CONSIDERED_CONNECTED.contains(state) && showButtons) {
@@ -1090,49 +1454,125 @@ public class RtpSessionActivity extends XmppActivity
     @SuppressLint("RestrictedApi")
     private void updateInCallButtonConfigurationSpeaker(
             final CallIntegration.AudioDevice selectedAudioDevice, final int numberOfChoices) {
+        final var button = this.binding.inCallActionRight;
+        final int description;
         switch (selectedAudioDevice) {
             case EARPIECE -> {
-                this.binding.inCallActionRight.setImageResource(R.drawable.ic_volume_off_24dp);
-                if (numberOfChoices >= 2) {
-                    this.binding.inCallActionRight.setContentDescription(
-                            getString(R.string.call_is_using_earpiece_tap_to_switch_to_speaker));
-                    this.binding.inCallActionRight.setOnClickListener(this::switchToSpeaker);
-                } else {
-                    this.binding.inCallActionRight.setContentDescription(
-                            getString(R.string.call_is_using_earpiece));
-                    this.binding.inCallActionRight.setOnClickListener(null);
-                    this.binding.inCallActionRight.setClickable(false);
-                }
+                button.setImageResource(R.drawable.ic_volume_off_24dp);
+                description = R.string.call_is_using_earpiece;
             }
             case WIRED_HEADSET -> {
-                this.binding.inCallActionRight.setContentDescription(
-                        getString(R.string.call_is_using_wired_headset));
-                this.binding.inCallActionRight.setImageResource(R.drawable.ic_headset_mic_24dp);
-                this.binding.inCallActionRight.setOnClickListener(null);
-                this.binding.inCallActionRight.setClickable(false);
+                button.setImageResource(R.drawable.ic_headset_mic_24dp);
+                description = R.string.call_is_using_wired_headset;
             }
             case SPEAKER_PHONE -> {
-                this.binding.inCallActionRight.setImageResource(R.drawable.ic_volume_up_24dp);
-                if (numberOfChoices >= 2) {
-                    this.binding.inCallActionRight.setContentDescription(
-                            getString(R.string.call_is_using_speaker_tap_to_switch_to_earpiece));
-                    this.binding.inCallActionRight.setOnClickListener(this::switchToEarpiece);
-                } else {
-                    this.binding.inCallActionRight.setContentDescription(
-                            getString(R.string.call_is_using_speaker));
-                    this.binding.inCallActionRight.setOnClickListener(null);
-                    this.binding.inCallActionRight.setClickable(false);
-                }
+                button.setImageResource(R.drawable.ic_volume_up_24dp);
+                description = R.string.call_is_using_speaker;
             }
             case BLUETOOTH -> {
-                this.binding.inCallActionRight.setContentDescription(
-                        getString(R.string.call_is_using_bluetooth));
-                this.binding.inCallActionRight.setImageResource(R.drawable.ic_bluetooth_audio_24dp);
-                this.binding.inCallActionRight.setOnClickListener(null);
-                this.binding.inCallActionRight.setClickable(false);
+                button.setImageResource(R.drawable.ic_bluetooth_audio_24dp);
+                description = R.string.call_is_using_bluetooth;
+            }
+            default -> {
+                button.setImageResource(R.drawable.ic_volume_up_24dp);
+                description = R.string.call_is_using_speaker;
             }
         }
-        setVisibleAndShow(this.binding.inCallActionRight);
+        // Any route with an alternative opens the picker -- Bluetooth and wired headset used to be
+        // dead ends (no click listener), so a connected Bluetooth device could never be switched
+        // away from.
+        if (numberOfChoices >= 2) {
+            button.setContentDescription(getString(R.string.audio_output_choose));
+            button.setOnClickListener(this::showAudioOutputPicker);
+        } else {
+            button.setContentDescription(getString(description));
+            button.setOnClickListener(null);
+            button.setClickable(false);
+        }
+        setVisibleAndShow(button);
+    }
+
+    // With only the phone's own two outputs (no Bluetooth, no wired headset) there is nothing to
+    // choose from, so the button just flips between earpiece and speaker; the list only appears
+    // when there is a real third option.
+    private void onAudioOutputPressed() {
+        try {
+            final CallIntegration callIntegration = requireCallIntegration();
+            final var available = callIntegration.getAudioDevices();
+            final boolean onlyPhoneOutputs =
+                    available.contains(CallIntegration.AudioDevice.EARPIECE)
+                            && available.contains(CallIntegration.AudioDevice.SPEAKER_PHONE)
+                            && !available.contains(CallIntegration.AudioDevice.BLUETOOTH)
+                            && !available.contains(CallIntegration.AudioDevice.WIRED_HEADSET);
+            if (onlyPhoneOutputs) {
+                if (callIntegration.getSelectedAudioDevice()
+                        == CallIntegration.AudioDevice.SPEAKER_PHONE) {
+                    switchToEarpiece(null);
+                } else {
+                    switchToSpeaker(null);
+                }
+                return;
+            }
+        } catch (final IllegalStateException e) {
+            Toast.makeText(this, R.string.could_not_modify_call, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        showAudioOutputPicker(null);
+    }
+
+    private void showAudioOutputPicker(final View view) {
+        resetVisibilityToggleExecutor();
+        final CallIntegration callIntegration;
+        try {
+            callIntegration = requireCallIntegration();
+        } catch (final IllegalStateException e) {
+            Toast.makeText(this, R.string.could_not_modify_call, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final var order =
+                List.of(
+                        CallIntegration.AudioDevice.BLUETOOTH,
+                        CallIntegration.AudioDevice.WIRED_HEADSET,
+                        CallIntegration.AudioDevice.EARPIECE,
+                        CallIntegration.AudioDevice.SPEAKER_PHONE);
+        final var available = callIntegration.getAudioDevices();
+        final var choices = new java.util.ArrayList<CallIntegration.AudioDevice>();
+        for (final var device : order) {
+            if (available.contains(device)) choices.add(device);
+        }
+        final var selected = callIntegration.getSelectedAudioDevice();
+        final var labels = new String[choices.size()];
+        for (int i = 0; i < labels.length; i++) {
+            labels[i] = getString(audioDeviceLabel(choices.get(i)));
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.audio_output_choose)
+                .setSingleChoiceItems(
+                        labels,
+                        choices.indexOf(selected),
+                        (dialog, which) -> {
+                            dialog.dismiss();
+                            final var device = choices.get(which);
+                            try {
+                                callIntegration.setAudioDevice(device);
+                            } catch (final IllegalStateException e) {
+                                Toast.makeText(
+                                                this,
+                                                R.string.could_not_modify_call,
+                                                Toast.LENGTH_SHORT)
+                                        .show();
+                            }
+                        })
+                .show();
+    }
+
+    private static int audioDeviceLabel(final CallIntegration.AudioDevice device) {
+        return switch (device) {
+            case BLUETOOTH -> R.string.audio_output_bluetooth;
+            case WIRED_HEADSET -> R.string.audio_output_wired_headset;
+            case EARPIECE -> R.string.audio_output_earpiece;
+            default -> R.string.audio_output_speaker;
+        };
     }
 
     @SuppressLint("RestrictedApi")
@@ -1232,16 +1672,22 @@ public class RtpSessionActivity extends XmppActivity
     private void updateCallDuration() {
         final JingleRtpConnection connection =
                 this.rtpConnectionReference != null ? this.rtpConnectionReference.get() : null;
-        if (connection == null || connection.getMedia().contains(Media.VIDEO)) {
+        if (connection == null
+                || (connection.getMedia().contains(Media.VIDEO) && !composeCallLayerActive)) {
             this.binding.duration.setVisibility(View.GONE);
+            this.incomingCallState.setDurationText("");
             return;
         }
         if (connection.zeroDuration()) {
             this.binding.duration.setVisibility(View.GONE);
+            this.incomingCallState.setDurationText("");
         } else {
-            this.binding.duration.setText(
-                    TimeFrameUtils.formatElapsedTime(connection.getCallDuration(), false));
-            this.binding.duration.setVisibility(View.VISIBLE);
+            final String elapsed =
+                    TimeFrameUtils.formatElapsedTime(connection.getCallDuration(), false);
+            this.binding.duration.setText(elapsed);
+            // The Compose layer shows the duration itself under the avatar.
+            this.binding.duration.setVisibility(composeCallLayerActive ? View.GONE : View.VISIBLE);
+            this.incomingCallState.setDurationText(composeCallLayerActive ? elapsed : "");
         }
     }
 
@@ -1315,6 +1761,10 @@ public class RtpSessionActivity extends XmppActivity
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             return;
         }
+        if (STATES_SHOWING_SPEAKER_CONFIGURATION.contains(state) && isVideoCall()) {
+            updateVideoViewsCompose(state);
+            return;
+        }
         if (isPictureInPicture() && STATES_SHOWING_PIP_PLACEHOLDER.contains(state)) {
             binding.localVideo.setVisibility(View.GONE);
             binding.remoteVideoWrapper.setVisibility(View.GONE);
@@ -1329,7 +1779,6 @@ public class RtpSessionActivity extends XmppActivity
         if (localVideoTrack.isPresent() && !isPictureInPicture()) {
             ensureSurfaceViewRendererIsSetup(binding.localVideo);
             // paint local view over remote view
-            binding.localVideo.setZOrderMediaOverlay(true);
             binding.localVideo.setMirror(requireRtpConnection().isFrontCamera());
             addSink(localVideoTrack.get(), binding.localVideo);
         } else {
@@ -1360,6 +1809,49 @@ public class RtpSessionActivity extends XmppActivity
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             binding.remoteVideoWrapper.setVisibility(View.GONE);
             binding.pipLocalMicOffIndicator.setVisibility(View.GONE);
+        }
+    }
+
+    // Video call views when the Compose layer is on screen: the layer places the renderers; this
+    // only initialises them, connects the tracks and reports which of them have a picture.
+    private void updateVideoViewsCompose(final RtpEndUserState state) {
+        final Optional<VideoTrack> localVideoTrack = getLocalVideoTrack();
+        final Optional<VideoTrack> remoteVideoTrack = getRemoteVideoTrack();
+        if (localVideoTrack.isPresent()) {
+            ensureSurfaceViewRendererIsSetup(binding.localVideo);
+            binding.localVideo.setMirror(requireRtpConnection().isFrontCamera());
+            addSink(localVideoTrack.get(), binding.localVideo);
+        }
+        if (remoteVideoTrack.isPresent()) {
+            ensureSurfaceViewRendererIsSetup(binding.remoteVideo);
+            addSink(remoteVideoTrack.get(), binding.remoteVideo);
+            try {
+                remoteVideoTrack.get().addSink(remoteBlackDetector);
+            } catch (final IllegalStateException ignored) {
+                // track already disposed
+            }
+            binding.remoteVideo.setScalingType(
+                    RendererCommon.ScalingType.SCALE_ASPECT_FILL,
+                    RendererCommon.ScalingType.SCALE_ASPECT_FIT);
+        } else if (remoteCameraOff) {
+            remoteBlackDetector.reset();
+            remoteCameraOff = false;
+        }
+        refreshVideoPresence();
+        incomingCallState.setCameraSwitchable(requireRtpConnection().isCameraSwitchable());
+        incomingCallState.setSystemPip(isPictureInPicture());
+        binding.pipLocalMicOffIndicator.setVisibility(
+                isPictureInPicture() && !requireRtpConnection().isMicrophoneEnabled()
+                        ? View.VISIBLE
+                        : View.GONE);
+        if (isPictureInPicture()) {
+            binding.appBarLayout.setVisibility(View.GONE);
+            final boolean waiting = STATES_SHOWING_PIP_PLACEHOLDER.contains(state);
+            binding.pipPlaceholder.setVisibility(waiting ? View.VISIBLE : View.GONE);
+            binding.pipWarning.setVisibility(View.GONE);
+            binding.pipWaiting.setVisibility(waiting ? View.VISIBLE : View.GONE);
+        } else {
+            binding.pipPlaceholder.setVisibility(View.GONE);
         }
     }
 
@@ -1404,7 +1896,6 @@ public class RtpSessionActivity extends XmppActivity
     private void switchToEarpiece(final View view) {
         try {
             requireCallIntegration().setAudioDevice(CallIntegration.AudioDevice.EARPIECE);
-            acquireProximityWakeLock();
         } catch (final IllegalStateException e) {
             Toast.makeText(this, R.string.could_not_modify_call, Toast.LENGTH_SHORT).show();
         }
@@ -1413,7 +1904,6 @@ public class RtpSessionActivity extends XmppActivity
     private void switchToSpeaker(final View view) {
         try {
             requireCallIntegration().setAudioDevice(CallIntegration.AudioDevice.SPEAKER_PHONE);
-            releaseProximityWakeLock();
         } catch (final IllegalStateException e) {
             Toast.makeText(this, R.string.could_not_modify_call, Toast.LENGTH_SHORT).show();
         }
@@ -1581,6 +2071,8 @@ public class RtpSessionActivity extends XmppActivity
                     updateInCallButtonConfigurationSpeaker(
                             callIntegration.getSelectedAudioDevice(),
                             callIntegration.getAudioDevices().size());
+                    hideLegacyCallButtons();
+                    refreshComposeCallControls();
                 }
                 Log.d(
                         Config.LOGTAG,

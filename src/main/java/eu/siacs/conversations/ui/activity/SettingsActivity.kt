@@ -2,6 +2,7 @@ package eu.siacs.conversations.ui.activity
 
 import android.app.Notification
 import android.os.Bundle
+import android.os.Build
 import androidx.databinding.DataBindingUtil
 import androidx.preference.PreferenceFragmentCompat
 import com.google.common.collect.ImmutableSet
@@ -15,6 +16,11 @@ import eu.siacs.conversations.ui.fragment.settings.XmppPreferenceFragment
 import java.util.Collections
 
 class SettingsActivity : XmppActivity() {
+
+    companion object {
+        /** Class name of the settings page to show instead of the main list. */
+        const val EXTRA_FRAGMENT = "eu.siacs.conversations.settings_fragment"
+    }
 
     override fun refreshUiReal() {}
 
@@ -36,7 +42,13 @@ class SettingsActivity : XmppActivity() {
         val intent = getIntent()
         val categories = if (intent == null) Collections.emptySet<String>() else intent.categories
         val preferenceFragment: PreferenceFragmentCompat
-        if (ImmutableSet.of(Notification.INTENT_CATEGORY_NOTIFICATION_PREFERENCES) == categories) {
+        val requestedFragment = intent?.getStringExtra(EXTRA_FRAGMENT)
+        if (requestedFragment != null) {
+            // Opened straight onto one settings page (from the Accounts & settings screen).
+            preferenceFragment =
+                supportFragmentManager.fragmentFactory.instantiate(classLoader, requestedFragment)
+                    as PreferenceFragmentCompat
+        } else if (ImmutableSet.of(Notification.INTENT_CATEGORY_NOTIFICATION_PREFERENCES) == categories) {
             preferenceFragment = NotificationsSettingsFragment()
         } else {
             preferenceFragment = MainSettingsFragment()
@@ -52,7 +64,8 @@ class SettingsActivity : XmppActivity() {
         }
         binding.materialToolbar.setNavigationOnClickListener {
             if (fragmentManager.backStackEntryCount == 0) {
-                finish()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) onBackPressedDispatcher.onBackPressed()
+                else finish()
             } else {
                 fragmentManager.popBackStack()
             }
