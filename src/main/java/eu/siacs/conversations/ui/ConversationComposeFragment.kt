@@ -481,6 +481,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     }
 
     override fun onDestroyView() {
+        state.roundVideoOpen.value = false
         val navigation = ChatNavigationMotion.ticket
         if (navigation?.direction == ChatNavigationMotion.Direction.RETURNING &&
             ChatNavigationMotion.returnMode != ChatNavigationMotion.ReturnMode.GESTURE &&
@@ -587,6 +588,7 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
     fun reInit(conversation: Conversation, extras: Bundle) {
         val switchedConversation = this.conversation !== conversation
         if (switchedConversation) {
+            state.roundVideoOpen.value = false
             onAttachmentMenuActivity(false, false)
             // A draft in this recorder belongs to the previous chat.
             if (state.recordingState.value is RecordingUiState.Active) {
@@ -1028,8 +1030,19 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         state.roundVideoOpen.value = true
     }
 
+    override fun onCloseRoundVideo(resumeVoice: Boolean) {
+        state.roundVideoOpen.value = false
+        val voice = state.recordingState.value as? RecordingUiState.Active ?: return
+        if (resumeVoice && voice.paused) onPauseRecording()
+        else if (!resumeVoice) onCancelRecording()
+    }
+
     override fun onSendRoundVideo(file: java.io.File) {
         val target = conversation ?: run { file.delete(); return }
+        if (state.recordingState.value is RecordingUiState.Active) {
+            clearRecordingDraft()
+            state.recordingState.value = RecordingUiState.Idle
+        }
         val context = context ?: run { file.delete(); return }
         if (target.nextEncryption == Message.ENCRYPTION_AXOLOTL &&
             trustKeysIfNeeded(target, onCancel = { file.delete() }) {
@@ -1039,13 +1052,9 @@ class ConversationComposeFragment : XmppFragment(), ConversationScreenListener {
         val attachment = Attachment.of(context, Uri.fromFile(file), Attachment.Type.FILE)
             .firstOrNull() ?: run { file.delete(); return }
         state.recordingDiscarding.value = true
-        commitAttachments(listOf(attachment), onVoicePrepared = { success ->
+        commitAttachments(listOf(attachment), onVoicePrepared = {
             file.delete()
             state.recordingDiscarding.value = false
-            if (success && conversation === target) {
-                clearRecordingDraft()
-                state.recordingState.value = RecordingUiState.Idle
-            }
         })
     }
 

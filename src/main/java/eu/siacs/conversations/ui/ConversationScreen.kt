@@ -413,6 +413,7 @@ interface ConversationScreenListener {
     fun onStartRecording()
 
     fun onOpenRoundVideo() {}
+    fun onCloseRoundVideo(resumeVoice: Boolean) {}
     fun onSendRoundVideo(file: java.io.File) { file.delete() }
     fun onPauseRecording()
     fun onPreviewRecording() {}
@@ -927,8 +928,14 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
     Box(Modifier.fillMaxSize().onSizeChanged { screenRootSize = it }.onGloballyPositioned {
         screenRootOrigin = it.boundsInWindow().topLeft
     }) {
+    androidx.compose.animation.SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+    val recorderBlur by androidx.compose.animation.core.animateDpAsState(
+        if (state.roundVideoOpen.value) 16.dp else 0.dp, label = "roundVideoBlur",
+    )
     Scaffold(
         modifier = Modifier.fillMaxSize()
+            .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && recorderBlur > 0.dp)
+                Modifier.blur(recorderBlur, androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded) else Modifier)
             // During predictive return, let the chat content fade away as the row contracts.
             // The avatar/name/status bridge is drawn separately above this layer and remains
             // visible all the way into the destination row.
@@ -968,24 +975,22 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
         },
         topBar = {
             if (!glass) {
-                Box(roundVideoBackdrop(state.roundVideoOpen.value)) {
-                    ConversationTopBar(
-                        conversation = conversation,
-                        revision = state.revision.intValue,
-                        listener = listener,
-                        selectedCount = selectedUuids.size,
-                        copyEnabled = selectionCopyEnabled,
-                        onExitSelection = { selectedUuids.clear() },
-                        onForwardSelected = forwardSelected,
-                        onCopySelected = copySelected,
-                        onDeleteSelected = deleteSelected,
-                        identityAlpha = identityAlpha,
-                        statusAlpha = statusAlpha,
-                        onAvatarBounds = ChatNavigationMotion::updateTargetAvatar,
-                        onNameBounds = ChatNavigationMotion::updateTargetName,
-                        onStatusBounds = ChatNavigationMotion::updateTargetStatus,
-                    )
-                }
+                ConversationTopBar(
+                    conversation = conversation,
+                    revision = state.revision.intValue,
+                    listener = listener,
+                    selectedCount = selectedUuids.size,
+                    copyEnabled = selectionCopyEnabled,
+                    onExitSelection = { selectedUuids.clear() },
+                    onForwardSelected = forwardSelected,
+                    onCopySelected = copySelected,
+                    onDeleteSelected = deleteSelected,
+                    identityAlpha = identityAlpha,
+                    statusAlpha = statusAlpha,
+                    onAvatarBounds = ChatNavigationMotion::updateTargetAvatar,
+                    onNameBounds = ChatNavigationMotion::updateTargetName,
+                    onStatusBounds = ChatNavigationMotion::updateTargetStatus,
+                )
             }
         },
         containerColor = MaterialTheme.colorScheme.surface,
@@ -994,7 +999,6 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
         // producing a gray gap above the top bar (especially visible when the keyboard opens).
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
     ) { padding ->
-      androidx.compose.animation.SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
         val pinned = state.pinnedMessages.value
         val bannerVisible = state.pinnedBannerVisible.value
         val overlayVisible = state.showPinnedMessagesOverlay.value && pinned.isNotEmpty()
@@ -1194,7 +1198,7 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                 onToggleSelected = { uuid ->
                     if (!selectedUuids.remove(uuid)) selectedUuids.add(uuid)
                 },
-                modifier = listModifier.then(roundVideoBackdrop(state.roundVideoOpen.value)),
+                modifier = listModifier,
                 bottomInset = bottomInset,
                 topInset = topInset,
             )
@@ -1218,7 +1222,7 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
             // The messages run up under the status bar, blurred there.
             eu.siacs.conversations.ui.glass.GlassStatusBarBlur(glassBackdrop, Modifier.align(Alignment.TopCenter))
             eu.siacs.conversations.ui.glass.GlassNavigationBarBlur(glassBackdrop, Modifier.align(Alignment.BottomCenter))
-            val topModifier = Modifier.align(Alignment.TopCenter).then(roundVideoBackdrop(state.roundVideoOpen.value)).onSizeChanged { glassTopHeightPx = it.height }
+            val topModifier = Modifier.align(Alignment.TopCenter).onSizeChanged { glassTopHeightPx = it.height }
                 .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars)
             val topContent: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
                 LiquidTopBar(
@@ -1307,9 +1311,6 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                     resizeMode = androidx.compose.animation.SharedTransitionScope.ResizeMode.RemeasureToBounds,
                 ),
             )
-        }
-        androidx.compose.runtime.CompositionLocalProvider(LocalRoundVideoTransition provides this@SharedTransitionLayout) {
-            RoundVideoOverlay(state, listener)
         }
         // The Material layout's attach card, grown out of the paperclip.
         if (!glass) {
@@ -1442,7 +1443,10 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
             }
         }
         }
-      }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalRoundVideoTransition provides this@SharedTransitionLayout) {
+        RoundVideoOverlay(state, listener)
+    }
     }
     if (navigationTicket != null && navigationSource != null && screenRootSize.width > 0) {
         ChatNavigationOverlay(
@@ -5498,8 +5502,12 @@ private fun MessageBubble(
 ) {
     val message = item.message
     val failed = message.status == Message.STATUS_SEND_FAILED
+    val roundVideo = !message.isDeleted && message.isRoundVideo()
+    val standalone = roundVideo || (!message.isDeleted && message.bodyIsOnlyEmojis() &&
+        !message.isFileOrImage && item.caption == null && message.repliedTo == null)
     val baseColor =
         when {
+            standalone -> Color.Transparent
             failed -> MaterialTheme.colorScheme.errorContainer
             outgoing -> MaterialTheme.colorScheme.primaryContainer
             else -> incomingBubbleColor()
@@ -5513,6 +5521,7 @@ private fun MessageBubble(
     val contentColor =
         when {
             highlighted -> MaterialTheme.colorScheme.onTertiaryContainer
+            standalone -> MaterialTheme.colorScheme.onSurface
             failed -> MaterialTheme.colorScheme.onErrorContainer
             outgoing -> MaterialTheme.colorScheme.onPrimaryContainer
             else -> MaterialTheme.colorScheme.onSurface
@@ -5522,7 +5531,7 @@ private fun MessageBubble(
         (message.mimeType?.startsWith("image/") == true || message.mimeType?.startsWith("video/") == true)
     val previewRatio = (message.fileParams.width.toFloat() / message.fileParams.height.coerceAtLeast(1)).coerceIn(0.75f, 4f)
     val mediaWidth = minOf(280f, 310f * previewRatio).dp
-    val hasTail = item.lastOfGroup
+    val hasTail = item.lastOfGroup && !standalone
     val messageContext = LocalContext.current
     val newBody = NewsMessageText.display(messageContext, message)
     // Plain text only, both sides short enough to bound computeMorphOps' O(n*m) table, and
@@ -5589,14 +5598,15 @@ private fun MessageBubble(
             shape =
                 rememberBubbleShape(
                     firstOfGroup = item.firstOfGroup,
-                    lastOfGroup = item.lastOfGroup,
+                    lastOfGroup = hasTail,
                     outgoing = alignEnd,
                 ),
             color = containerColor,
             contentColor = contentColor,
             modifier = launchModifier
                 .animatedSize(animateSizes && !launchingMessage)
-                .then(if (fittedMedia) Modifier.width(mediaWidth + 8.dp + if (hasTail) TAIL_WIDTH else 0.dp)
+                .then(if (roundVideo) Modifier.width(224.dp)
+                    else if (fittedMedia) Modifier.width(mediaWidth + 8.dp + if (hasTail) TAIL_WIDTH else 0.dp)
                     else Modifier.widthIn(max = if (hasTail) 320.dp + TAIL_WIDTH else 320.dp))
                 .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier),
         ) {
@@ -5611,8 +5621,8 @@ private fun MessageBubble(
                             onLongClick = { onLongPress(message) },
                         )
                         .padding(
-                            start = (if (fittedMedia) 4.dp else 12.dp) + if (hasTail && !alignEnd) TAIL_WIDTH else 0.dp,
-                            end = (if (fittedMedia) 4.dp else 12.dp) + if (hasTail && alignEnd) TAIL_WIDTH else 0.dp,
+                            start = (if (roundVideo) 0.dp else if (fittedMedia) 4.dp else 12.dp) + if (hasTail && !alignEnd) TAIL_WIDTH else 0.dp,
+                            end = (if (roundVideo) 0.dp else if (fittedMedia) 4.dp else 12.dp) + if (hasTail && alignEnd) TAIL_WIDTH else 0.dp,
                             top = if (fittedMedia) 4.dp else 8.dp,
                             bottom = if (legacyMessageLayout && message.reactions.isNotEmpty()) 20.dp else 8.dp,
                         )
@@ -9536,6 +9546,3 @@ private fun vcardOf(message: Message, activity: XmppActivity?): SharedContact? {
         }
     }
 }
-
-private fun roundVideoBackdrop(open: Boolean): Modifier =
-    if (open && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(16.dp) else Modifier
