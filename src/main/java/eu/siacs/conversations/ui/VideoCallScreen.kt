@@ -443,12 +443,14 @@ private fun StatusLines(state: IncomingCallState, onVideo: Boolean, centered: Bo
     val statusColor = if (onVideo) Color.White else colors.onSurfaceVariant
     val timeColor = if (onVideo) Color.White else colors.onSurface
     Column(horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
-        Text(
-            text = state.status,
-            style = MaterialTheme.typography.titleMedium.copy(shadow = shadow),
-            color = statusColor,
-            modifier = Modifier.padding(top = if (centered) 12.dp else 0.dp),
-        )
+        if (state.status.isNotEmpty()) {
+            Text(
+                text = state.status,
+                style = MaterialTheme.typography.titleMedium.copy(shadow = shadow),
+                color = statusColor,
+                modifier = Modifier.padding(top = if (centered) 12.dp else 0.dp),
+            )
+        }
         if (state.duration.isNotEmpty()) {
             Text(
                 text = state.duration,

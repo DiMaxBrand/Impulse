@@ -975,18 +975,18 @@
     <string name="backup">Резервное копирование</string>
     <string name="category_about">О приложении</string>
     <string name="make_call">Позвонить</string>
-    <string name="rtp_state_incoming_call">Входящий вызов</string>
+    <string name="rtp_state_incoming_call">Входящий аудиовызов</string>
     <string name="rtp_state_incoming_video_call">Входящий видеовызов</string>
-    <string name="rtp_state_connecting">Соединение</string>
+    <string name="rtp_state_connecting">Соединение…</string>
     <string name="rtp_state_connected">Соединение установлено</string>
-    <string name="rtp_state_accepting_call">Принятие вызова</string>
-    <string name="rtp_state_ending_call">Завершение вызова</string>
+    <string name="rtp_state_accepting_call">Принятие вызова…</string>
+    <string name="rtp_state_ending_call">Завершение вызова…</string>
     <string name="answer_call">Ответить</string>
     <string name="dismiss_call">Отклонить</string>
-    <string name="rtp_state_finding_device">Поиск устройств</string>
-    <string name="rtp_state_ringing">Вызов</string>
-    <string name="rtp_state_declined_or_busy">Занято</string>
-    <string name="rtp_state_connectivity_error">Невозможно установить соединение</string>
+    <string name="rtp_state_finding_device">Подготовка вызова…</string>
+    <string name="rtp_state_ringing">Устройство звонит…</string>
+    <string name="rtp_state_declined_or_busy">Вызов отклонён или абонент занят</string>
+    <string name="rtp_state_connectivity_error">Не удалось соединиться</string>
     <string name="rtp_state_connectivity_lost_error">Соединение потеряно</string>
     <string name="rtp_state_retracted">Вызов отменён</string>
     <string name="rtp_state_application_failure">Ошибка приложения</string>
@@ -1054,7 +1054,7 @@
     <string name="pref_up_push_server_title">Сервер уведомлений</string>
     <string name="unified_push_distributor">Распределитель UnifiedPush</string>
     <string name="missed_calls_channel_name">Пропущенные вызовы</string>
-    <string name="rtp_state_reconnecting">Переподключение</string>
+    <string name="rtp_state_reconnecting">Переподключение…</string>
     <string name="no_xmpp_adddress_found">Адрес XMPP не найден</string>
     <string name="pref_up_push_account_title">Аккаунт XMPP</string>
     <string name="conference_technical_problems">Вы вышли из этой группы из-за технической ошибки</string>
@@ -2030,4 +2030,8 @@
     <string name="experimental_call_ringtone_title">Мелодия входящего звонка</string>
     <string name="experimental_call_ringtone_bright">Яркая</string>
     <string name="experimental_call_ringtone_calm">Спокойная</string>
+    <string name="rtp_state_calling">Вызов…</string>
+    <string name="rtp_state_ended">Вызов завершён</string>
+    <string name="rtp_state_declined">Вызов отклонён</string>
+    <string name="rtp_state_busy">Абонент занят</string>
 </resources>

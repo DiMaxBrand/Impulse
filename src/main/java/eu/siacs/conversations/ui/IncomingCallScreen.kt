@@ -381,13 +381,15 @@ internal fun IncomingCallContent(state: IncomingCallState) {
                 },
                 label = "callStatus",
             ) { status ->
-                Text(
-                    text = status,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
+                if (status.isNotEmpty()) {
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
             }
             AnimatedVisibility(
                 visible = state.duration.isNotEmpty(),

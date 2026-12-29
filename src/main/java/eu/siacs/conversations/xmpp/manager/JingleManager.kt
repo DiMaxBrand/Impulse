@@ -233,11 +233,7 @@ class JingleManager(
             }
         } else if (addressedDirectly && message is Ringing) {
             Log.d(Config.LOGTAG, account.jid.asBareJid().toString() + ": " + from + " started ringing")
-            synchronized(rtpSessionProposals) {
-                getRtpSessionProposal(from.asBareJid(), id.sessionId)?.callIntegration
-                    ?.callSound(eu.siacs.conversations.services.CallSoundCue.RINGING)
-            }
-            updateProposedSessionDiscovered(from, id.sessionId, DeviceDiscoveryState.DISCOVERED)
+            updateProposedSessionDiscovered(from, id.sessionId, DeviceDiscoveryState.DISCOVERED, remoteRinging = true)
         } else {
             Log.d(
                 Config.LOGTAG,
@@ -913,23 +909,25 @@ class JingleManager(
         }
     }
 
+    @JvmOverloads
     fun updateProposedSessionDiscovered(
         from: Jid,
         sessionId: String,
-        target: DeviceDiscoveryState
+        target: DeviceDiscoveryState,
+        remoteRinging: Boolean = false,
     ) {
         synchronized(this.rtpSessionProposals) {
             val sessionProposal = getRtpSessionProposal(from.asBareJid(), sessionId)
-            val currentState: DeviceDiscoveryState? =
-                if (sessionProposal == null) null else rtpSessionProposals[sessionProposal]
-            if (currentState == null) {
+            val currentState = sessionProposal?.let(rtpSessionProposals::get)
+            if (sessionProposal == null || currentState == null) {
                 Log.d(
                     Config.LOGTAG,
                     "unable to find session proposal for session id $sessionId target=$target"
                 )
                 return
             }
-            if (currentState == DeviceDiscoveryState.DISCOVERED) {
+            if (remoteRinging && sessionProposal.reportedRinging) return
+            if (currentState == DeviceDiscoveryState.DISCOVERED && !remoteRinging) {
                 Log.d(
                     Config.LOGTAG,
                     "session proposal already at discovered. not going to fall back"
@@ -942,11 +940,11 @@ class JingleManager(
                 "${account.jid.asBareJid()}: flagging session $sessionId as $target"
             )
 
-            val endUserState = target.toEndUserState()
+            val endUserState = if (remoteRinging) RtpEndUserState.RINGING else target.toEndUserState()
 
             if (target == DeviceDiscoveryState.FAILED) {
                 Log.d(Config.LOGTAG, "removing session proposal after failure")
-                setTerminalSessionState(sessionProposal!!, endUserState)
+                setTerminalSessionState(sessionProposal, endUserState)
                 this.rtpSessionProposals.remove(sessionProposal)
                 sessionProposal.callIntegration.error()
                 this.service.notifyJingleRtpConnectionUpdate(
@@ -958,12 +956,17 @@ class JingleManager(
                 return
             }
 
-            this.rtpSessionProposals[sessionProposal!!] = target
-            if (target == DeviceDiscoveryState.SEARCHING_ACKNOWLEDGED || target == DeviceDiscoveryState.DISCOVERED) {
-                sessionProposal.callIntegration.callSound(eu.siacs.conversations.services.CallSoundCue.CALLING)
+            this.rtpSessionProposals[sessionProposal] = target
+            when {
+                remoteRinging -> {
+                    sessionProposal.reportedRinging = true
+                    sessionProposal.callIntegration.callSound(eu.siacs.conversations.services.CallSoundCue.RINGING)
+                }
+                target == DeviceDiscoveryState.SEARCHING_ACKNOWLEDGED || target == DeviceDiscoveryState.DISCOVERED ->
+                    sessionProposal.callIntegration.callSound(eu.siacs.conversations.services.CallSoundCue.CALLING)
             }
 
-            if (endUserState == RtpEndUserState.RINGING) {
+            if (target == DeviceDiscoveryState.DISCOVERED) {
                 sessionProposal.callIntegration.setDialing()
             }
 
@@ -1079,8 +1082,8 @@ class JingleManager(
 
         fun toEndUserState(): RtpEndUserState {
             return when (this) {
-                SEARCHING, SEARCHING_ACKNOWLEDGED -> RtpEndUserState.FINDING_DEVICE
-                DISCOVERED -> RtpEndUserState.RINGING
+                SEARCHING -> RtpEndUserState.FINDING_DEVICE
+                SEARCHING_ACKNOWLEDGED, DISCOVERED -> RtpEndUserState.CALLING
                 else -> RtpEndUserState.CONNECTIVITY_ERROR
             }
         }
@@ -1092,6 +1095,7 @@ class JingleManager(
         @JvmField val media: kotlin.collections.Set<Media>,
         @JvmField val callIntegration: CallIntegration
     ) : OngoingRtpSession {
+        internal var reportedRinging = false
 
         override fun equals(other: Any?): Boolean {
             if (this === other) return true

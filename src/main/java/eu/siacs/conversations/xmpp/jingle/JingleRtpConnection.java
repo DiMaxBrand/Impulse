@@ -110,6 +110,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
     private final Stopwatch sessionDuration = Stopwatch.createUnstarted();
     private final Queue<PeerConnection.PeerConnectionState> stateHistory = new LinkedList<>();
     private ScheduledFuture<?> ringingTimeoutFuture;
+    private volatile RtpEndUserState remoteRejection = RtpEndUserState.DECLINED_OR_BUSY;
 
     public JingleRtpConnection(
             final XmppConnectionService service, final Id id, final Jid initiator) {
@@ -210,6 +211,10 @@ public class JingleRtpConnection extends AbstractJingleConnection
         }
         webRTCWrapper.close();
         final State target = reasonToState(wrapper.reason());
+        if (target == State.TERMINATED_DECLINED_OR_BUSY) {
+            remoteRejection = wrapper.reason() instanceof Reason.Decline
+                    ? RtpEndUserState.DECLINED : RtpEndUserState.BUSY;
+        }
         transitionOrThrow(target);
         if ((previous == State.PROPOSED || previous == State.SESSION_INITIALIZED)
                 && isResponder()) {
@@ -2039,21 +2044,21 @@ public class JingleRtpConnection extends AbstractJingleConnection
         switch (this.state) {
             case NULL, PROPOSED, SESSION_INITIALIZED -> {
                 if (isInitiator()) {
-                    return RtpEndUserState.RINGING;
+                    return RtpEndUserState.CALLING;
                 } else {
                     return RtpEndUserState.INCOMING_CALL;
                 }
             }
             case PROCEED -> {
                 if (isInitiator()) {
-                    return RtpEndUserState.RINGING;
+                    return RtpEndUserState.CONNECTING;
                 } else {
                     return RtpEndUserState.ACCEPTING_CALL;
                 }
             }
             case SESSION_INITIALIZED_PRE_APPROVED -> {
                 if (isInitiator()) {
-                    return RtpEndUserState.RINGING;
+                    return RtpEndUserState.CONNECTING;
                 } else {
                     return RtpEndUserState.CONNECTING;
                 }
@@ -2067,7 +2072,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
             }
             case REJECTED, REJECTED_RACED, TERMINATED_DECLINED_OR_BUSY -> {
                 if (isInitiator()) {
-                    return RtpEndUserState.DECLINED_OR_BUSY;
+                    return remoteRejection;
                 } else {
                     return RtpEndUserState.ENDED;
                 }

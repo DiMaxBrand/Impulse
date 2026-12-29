@@ -88,6 +88,7 @@ public class RtpSessionActivity extends XmppActivity
     public static final String ACTION_MAKE_VIDEO_CALL = "action_make_video_call";
 
     private static final int CALL_DURATION_UPDATE_INTERVAL = 250;
+    private static final int CALL_ENDED_DISPLAY_MS = 700;
     private static final int BUTTON_VISIBILITY_TIMEOUT = 10_000;
 
     private static final List<RtpEndUserState> END_CARD =
@@ -95,6 +96,8 @@ public class RtpSessionActivity extends XmppActivity
                     RtpEndUserState.APPLICATION_ERROR,
                     RtpEndUserState.SECURITY_ERROR,
                     RtpEndUserState.DECLINED_OR_BUSY,
+                    RtpEndUserState.DECLINED,
+                    RtpEndUserState.BUSY,
                     RtpEndUserState.CONTACT_OFFLINE,
                     RtpEndUserState.CONNECTIVITY_ERROR,
                     RtpEndUserState.NO_INTERNET,
@@ -121,6 +124,7 @@ public class RtpSessionActivity extends XmppActivity
     private static final List<RtpEndUserState> STATES_SHOWING_SPEAKER_CONFIGURATION =
             new ImmutableList.Builder<RtpEndUserState>()
                     .add(RtpEndUserState.FINDING_DEVICE)
+                    .add(RtpEndUserState.CALLING)
                     .add(RtpEndUserState.RINGING)
                     .add(RtpEndUserState.ACCEPTING_CALL)
                     .add(RtpEndUserState.CONNECTING)
@@ -136,6 +140,7 @@ public class RtpSessionActivity extends XmppActivity
     private PowerManager.WakeLock mProximityWakeLock;
 
     private final Handler mHandler = new Handler();
+    private boolean showingCallEnded;
     private final IncomingCallState incomingCallState = new IncomingCallState();
     private static final String CALL_UI_PREFS = "call_ui";
     private static final String PREF_SLIDER_USED = "slider_used";
@@ -1112,8 +1117,11 @@ public class RtpSessionActivity extends XmppActivity
             case ACCEPTING_CALL -> setTitle(R.string.rtp_state_accepting_call);
             case ENDING_CALL -> setTitle(R.string.rtp_state_ending_call);
             case FINDING_DEVICE -> setTitle(R.string.rtp_state_finding_device);
+            case CALLING -> setTitle(R.string.rtp_state_calling);
             case RINGING -> setTitle(R.string.rtp_state_ringing);
             case DECLINED_OR_BUSY -> setTitle(R.string.rtp_state_declined_or_busy);
+            case DECLINED -> setTitle(R.string.rtp_state_declined);
+            case BUSY -> setTitle(R.string.rtp_state_busy);
             case CONTACT_OFFLINE -> setTitle(R.string.rtp_state_contact_offline);
             case CONNECTIVITY_ERROR -> setTitle(R.string.rtp_state_connectivity_error);
             case NO_INTERNET -> setTitle(R.string.rtp_state_no_internet);
@@ -1129,7 +1137,8 @@ public class RtpSessionActivity extends XmppActivity
                             String.format("State %s has not been handled in UI", state));
         }
         // The Compose layer shows the very same text the toolbar title does.
-        incomingCallState.setStatusText(String.valueOf(getTitle()));
+        incomingCallState.setStatusText(state == RtpEndUserState.CONNECTED ? "" : String.valueOf(getTitle()));
+        if (state == RtpEndUserState.CONNECTED) updateCallDuration();
     }
 
     private void updateVerifiedShield(final boolean verified) {
@@ -1163,6 +1172,8 @@ public class RtpSessionActivity extends XmppActivity
         if (endedCall) {
             final boolean voicemail =
                     state == RtpEndUserState.DECLINED_OR_BUSY
+                            || state == RtpEndUserState.DECLINED
+                            || state == RtpEndUserState.BUSY
                             || state == RtpEndUserState.CONTACT_OFFLINE;
             secondaryCallAction = voicemail ? () -> recordVoiceMail(null) : () -> retry(null);
             incomingCallState.setEndMode(
@@ -1283,7 +1294,8 @@ public class RtpSessionActivity extends XmppActivity
             this.binding.acceptCall.setOnClickListener((v -> acceptContentAdd(contentAddition)));
             this.binding.acceptCall.setImageResource(R.drawable.ic_check_24dp);
             this.binding.acceptCall.setVisibility(View.VISIBLE);
-        } else if (asList(RtpEndUserState.DECLINED_OR_BUSY, RtpEndUserState.CONTACT_OFFLINE)
+        } else if (asList(RtpEndUserState.DECLINED_OR_BUSY, RtpEndUserState.DECLINED,
+                        RtpEndUserState.BUSY, RtpEndUserState.CONTACT_OFFLINE)
                 .contains(state)) {
             this.binding.rejectCall.setContentDescription(getString(R.string.exit));
             this.binding.rejectCall.setOnClickListener(this::exit);
@@ -1682,8 +1694,9 @@ public class RtpSessionActivity extends XmppActivity
             this.binding.duration.setVisibility(View.GONE);
             this.incomingCallState.setDurationText("");
         } else {
-            final String elapsed =
+            final String shortElapsed =
                     TimeFrameUtils.formatElapsedTime(connection.getCallDuration(), false);
+            final String elapsed = shortElapsed.length() == 4 ? "0" + shortElapsed : shortElapsed;
             this.binding.duration.setText(elapsed);
             // The Compose layer shows the duration itself under the avatar.
             this.binding.duration.setVisibility(composeCallLayerActive ? View.GONE : View.VISIBLE);
@@ -2014,7 +2027,17 @@ public class RtpSessionActivity extends XmppActivity
         final Contact contact = getWith();
         if (account == id.account && id.with.equals(with) && id.sessionId.equals(sessionId)) {
             if (state == RtpEndUserState.ENDED) {
-                finish();
+                final boolean established = !requireRtpConnection().zeroDuration();
+                runOnUiThread(() -> {
+                    if (!established || isPictureInPicture()) {
+                        finish();
+                    } else if (!showingCallEnded) {
+                        showingCallEnded = true;
+                        setTitle(R.string.rtp_state_ended);
+                        incomingCallState.setStatusText(getString(R.string.rtp_state_ended));
+                        mHandler.postDelayed(this::finish, CALL_ENDED_DISPLAY_MS);
+                    }
+                });
                 return;
             }
             resetVisibilityToggleExecutor();
@@ -2056,8 +2079,8 @@ public class RtpSessionActivity extends XmppActivity
             if (ongoingRtpSession instanceof JingleRtpConnection jingleRtpConnection) {
                 endUserState = jingleRtpConnection.getEndUserState();
             } else {
-                // for session proposals all end user states are functionally the same
-                endUserState = RtpEndUserState.RINGING;
+                // Proposals show the speaker controls throughout outgoing setup.
+                endUserState = RtpEndUserState.CALLING;
             }
             final Set<Media> media = ongoingRtpSession.getMedia();
             if (END_CARD.contains(endUserState)) {
