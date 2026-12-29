@@ -1,13 +1,33 @@
 package eu.siacs.conversations.services
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** Render position and envelope share the AudioTrack sample clock. */
-internal class CallSoundMixer(private val samples: Map<CallSoundCue, ShortArray>, private val fadeFrames: Int = 5760) {
-    private class Voice(val cue: CallSoundCue, var gain: Double, var frame: Int = 0, var from: Double = gain)
+internal class CallSoundMixer(
+    samples: Map<CallSoundCue, ShortArray>,
+    private val fadeFrames: Int = 5760,
+    matchCallToneLevel: Boolean = true,
+) {
+    private class Clip(val pcm: ShortArray, matchCallToneLevel: Boolean) {
+        private val peak = pcm.maxOf { abs(it.toInt()) } / 32768.0
+        // Use a fixed gain per clip so the original attack, decay and loop timing stay intact.
+        // 0.60 peak leaves headroom near the legacy ToneGenerator's 60/100 setting.
+        val gain = if (matchCallToneLevel && peak > 0) {
+            val rms = sqrt(pcm.sumOf { it.toDouble() * it } / pcm.size) / 32768.0
+            minOf(0.126 / rms, 0.60 / peak).coerceAtLeast(1.0)
+        } else 1.0
+        val scaledPeak = peak * gain
+    }
+
+    private class Voice(val cue: CallSoundCue, val clip: Clip, var gain: Double = 0.0,
+        var frame: Int = 0, var from: Double = gain)
+
+    private val clips = samples.mapValues { (cue, pcm) -> Clip(pcm, matchCallToneLevel && !cue.incoming) }
     private val voices = mutableListOf<Voice>()
     private var selected: CallSoundCue? = null
     private var remaining = 0
@@ -25,7 +45,7 @@ internal class CallSoundMixer(private val samples: Map<CallSoundCue, ShortArray>
         duration = if (voices.isEmpty()) (fadeFrames / 12).coerceAtLeast(1) else fadeFrames
         remaining = duration
         voices.forEach { it.from = it.gain }
-        voices.add(Voice(cue, 0.0))
+        voices.add(Voice(cue, clips.getValue(cue)))
     }
 
     fun clear() {
@@ -39,27 +59,27 @@ internal class CallSoundMixer(private val samples: Map<CallSoundCue, ShortArray>
             val fadeIn = if (remaining == 0) 1.0 else sin(progress * PI / 2)
             var left = 0.0
             var right = 0.0
-            var totalGain = 0.0
+            var peakSum = 0.0
             val iterator = voices.iterator()
             while (iterator.hasNext()) {
                 val voice = iterator.next()
-                val pcm = samples.getValue(voice.cue)
+                val pcm = voice.clip.pcm
                 val isCurrent = voice.cue == selected
                 voice.gain = if (isCurrent) fadeIn else voice.from * fadeOut
                 if (!isCurrent && remaining == 0) {
                     iterator.remove()
                     continue
                 }
-                val gain = voice.gain * voice.cue.volume
+                val gain = voice.gain * voice.clip.gain
                 left += pcm[voice.frame] * gain
                 right += pcm[voice.frame + 1] * gain
-                totalGain += gain
+                peakSum += voice.gain * voice.clip.scaledPeak
                 voice.frame += 2
                 if (voice.frame == pcm.size) {
                     if (voice.cue.loop) voice.frame = 0 else iterator.remove()
                 }
             }
-            val scale = 1.0 / maxOf(1.0, totalGain)
+            val scale = 1.0 / maxOf(1.0, peakSum)
             destination[index] = (left * scale).roundToInt().coerceIn(-32768, 32767).toShort()
             destination[index + 1] = (right * scale).roundToInt().coerceIn(-32768, 32767).toShort()
             if (remaining > 0) remaining--
@@ -67,15 +87,15 @@ internal class CallSoundMixer(private val samples: Map<CallSoundCue, ShortArray>
     }
 }
 
-enum class CallSoundCue(val rank: Int, val loop: Boolean, val volume: Double) {
-    DISCOVERING(1, true, 0.64),
-    CALLING(2, true, 0.64),
-    RINGING(3, true, 0.68),
-    BRIGHT(3, true, 1.0),
-    CALM(3, true, 1.0),
-    CONNECTING(4, true, 0.64),
-    ACCEPTED(5, false, 0.72),
-    ENDING(6, false, 0.75);
+enum class CallSoundCue(val rank: Int, val loop: Boolean) {
+    DISCOVERING(1, true),
+    CALLING(2, true),
+    RINGING(3, true),
+    BRIGHT(3, true),
+    CALM(3, true),
+    CONNECTING(4, true),
+    ACCEPTED(5, false),
+    ENDING(6, false);
 
     val incoming: Boolean get() = this == BRIGHT || this == CALM
 }
