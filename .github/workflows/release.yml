@@ -13,11 +13,11 @@ on:
         type: boolean
         default: true
       title:
-        description: 'Bilingual release title. Required: RU: ... followed by EN: ... on the next line.'
+        description: 'Bilingual title: RU: ... then EN: ... . Use \n for a line break in the web form.'
         required: true
         type: string
       description:
-        description: 'Bilingual release notes. Required: Russian ## Что нового, then English ## What''s new.'
+        description: 'Bilingual notes: ## Что нового then ## What''s new. Use \n for a line break in the web form.'
         required: true
         type: string
 
@@ -95,13 +95,30 @@ jobs:
           fi
 
           NOTES_FILE="$RUNNER_TEMP/release-notes.md"
-          printf '%s\n' "$INPUT_DESCRIPTION" > "$NOTES_FILE"
+          TITLE_FILE="$RUNNER_TEMP/release-title.txt"
+          python3 - "$TITLE_FILE" "$NOTES_FILE" <<'PYTHON'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          def release_text(value):
+              # Web inputs are single-line. Preserve real multiline input from
+              # the CLI/API. In escaped input, \\ is a backslash and \n a newline.
+              if "\n" in value or "\r" in value:
+                  return value
+              return re.sub(r"\\([\\n])", lambda m: "\n" if m[1] == "n" else "\\", value)
+
+          Path(sys.argv[1]).write_text(release_text(os.environ["INPUT_TITLE"]), encoding="utf-8")
+          Path(sys.argv[2]).write_text(release_text(os.environ["INPUT_DESCRIPTION"]) + "\n", encoding="utf-8")
+          PYTHON
+          RELEASE_TITLE="$(cat "$TITLE_FILE")"
 
           APK_ASSETS=("build/outputs/apk/conversationsFree/release/Impulse_arm64.apk")
 
           gh release create "${{ env.VERSION }}" \
             $PRERELEASE_FLAG \
-            --title "$INPUT_TITLE" \
+            --title "$RELEASE_TITLE" \
             --notes-file "$NOTES_FILE" \
             "${APK_ASSETS[@]}"
 
