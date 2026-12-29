@@ -1525,6 +1525,7 @@ public class XmppConnectionService extends Service {
 
     @Override
     public void onDestroy() {
+        ExperimentalCallSounds.shutdown();
         try {
             unregisterReceiver(this.mInternalEventReceiver);
             unregisterReceiver(this.mInternalRestrictedEventReceiver);

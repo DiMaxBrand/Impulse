@@ -1957,4 +1957,9 @@
     <string name="round_video_stop">Stop</string>
     <string name="round_video_error">Could not record video</string>
     <string name="round_video_play">Play</string>
+    <string name="experimental_call_sounds_title">Experimental call sounds</string>
+    <string name="experimental_call_sounds_summary">Use adaptive call tones with smooth transitions. Experimental.</string>
+    <string name="experimental_call_ringtone_title">Incoming ringtone</string>
+    <string name="experimental_call_ringtone_bright">Bright</string>
+    <string name="experimental_call_ringtone_calm">Calm</string>
 </resources>

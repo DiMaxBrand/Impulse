@@ -149,6 +149,15 @@ public class AppSettings {
         this.context = context;
     }
 
+    public boolean useExperimentalCallSounds() {
+        return getBooleanPreference("experimental_call_sounds", false);
+    }
+
+    public boolean useCalmCallRingtone() {
+        return "calm".equals(PreferenceManager.getDefaultSharedPreferences(context)
+                .getString("experimental_call_ringtone", "bright"));
+    }
+
     public Uri getRingtone() {
         final var incomingCallRingtone =
                 getStringPreference(RINGTONE, R.string.incoming_call_ringtone);

@@ -639,15 +639,78 @@ public class NotificationService {
         }
     }
 
+    private AbstractJingleConnection.Id experimentalRingingId;
+    private CallIntegration experimentalRingingCall;
+    private String experimentalRingingChannel;
+
     public synchronized void startRinging(
-            final AbstractJingleConnection.Id id, final Set<Media> media) {
+            final AbstractJingleConnection.Id id, final Set<Media> media,
+            final CallIntegration callIntegration) {
         XmppConnectionService.markRinging();
-        showIncomingCallNotification(id, media, false);
+        final var channel = getCurrentIncomingCallChannel(mXmppConnectionService).orNull();
+        final var manager = mXmppConnectionService.getSystemService(NotificationManager.class);
+        final boolean useExperimental = callIntegration.hasExperimentalCallSounds()
+                && channel != null
+                && manager.areNotificationsEnabled()
+                && channel.getImportance() >= NotificationManager.IMPORTANCE_DEFAULT
+                && (channel.getSound() != null || (needsRingtoneWorkaround()
+                        && new AppSettings(mXmppConnectionService).getWorkaroundCallSound() != null));
+        if (useExperimental) {
+            stopRingtoneWorkaround();
+            final String channelId = "experimental-call-" + channel.getId() + "-"
+                    + Integer.toUnsignedString(Arrays.hashCode(channel.getVibrationPattern()))
+                    + "-" + channel.shouldVibrate() + "-" + channel.getImportance();
+            final NotificationChannel quiet = new NotificationChannel(
+                    channelId,
+                    mXmppConnectionService.getString(R.string.experimental_call_sounds_title),
+                    channel.getImportance());
+            quiet.setGroup(channel.getGroup());
+            quiet.setSound(null, null);
+            quiet.setShowBadge(channel.canShowBadge());
+            quiet.enableLights(channel.shouldShowLights());
+            quiet.setLightColor(channel.getLightColor());
+            quiet.setLockscreenVisibility(channel.getLockscreenVisibility());
+            if (channel.shouldVibrate()) {
+                quiet.setVibrationPattern(channel.getVibrationPattern());
+                quiet.enableVibration(true);
+            }
+            manager.createNotificationChannel(quiet);
+            final var effective = manager.getNotificationChannel(channelId);
+            if (effective == null) {
+                postNormalRinging(id, media);
+            } else {
+                experimentalRingingId = id;
+                experimentalRingingCall = callIntegration;
+                experimentalRingingChannel = channelId;
+                showIncomingCallNotification(id, media, false);
+                // Android channel overrides still take effect. Only mix our ringtone when the
+                // notification is permitted and its channel supplies no competing sound.
+                if (effective.getSound() == null
+                        && effective.getImportance() >= NotificationManager.IMPORTANCE_DEFAULT
+                        && !callIntegration.startExperimentalRinging(() -> restoreNormalRinging(id, media))) {
+                    restoreNormalRinging(id, media);
+                }
+            }
+        } else {
+            postNormalRinging(id, media);
+        }
         notifyMissingCallPermissionsIfNeeded();
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
-                && needsRingtoneWorkaround()) {
-            final Uri ringtone = new AppSettings(mXmppConnectionService).getWorkaroundCallSound();
-            startRingtoneWorkaround(ringtone);
+    }
+
+    private synchronized void restoreNormalRinging(
+            final AbstractJingleConnection.Id id, final Set<Media> media) {
+        if (!id.equals(experimentalRingingId)) return;
+        cancel(INCOMING_CALL_NOTIFICATION_ID);
+        postNormalRinging(id, media);
+    }
+
+    private void postNormalRinging(final AbstractJingleConnection.Id id, final Set<Media> media) {
+        experimentalRingingId = null;
+        experimentalRingingCall = null;
+        experimentalRingingChannel = null;
+        showIncomingCallNotification(id, media, false);
+        if (needsRingtoneWorkaround()) {
+            startRingtoneWorkaround(new AppSettings(mXmppConnectionService).getWorkaroundCallSound());
         }
     }
 
@@ -712,7 +775,9 @@ public class NotificationService {
         } else {
             channelIteration = 0;
         }
-        final var channelId = INCOMING_CALLS_NOTIFICATION_CHANNEL_PREFIX + channelIteration;
+        final var experimental = id.equals(experimentalRingingId);
+        final var channelId = experimental ? experimentalRingingChannel
+                : INCOMING_CALLS_NOTIFICATION_CHANNEL_PREFIX + channelIteration;
         Log.d(
                 Config.LOGTAG,
                 "showing incoming call notification on channel "
@@ -742,7 +807,7 @@ public class NotificationService {
         if (!onlyAlertOnce) {
             final var appSettings = new AppSettings(mXmppConnectionService);
             final var ringtone = appSettings.getRingtone();
-            if (ringtone != null) {
+            if (ringtone != null && !experimental) {
                 builder.setSound(ringtone, AudioManager.STREAM_RING);
             }
             builder.setVibrate(CALL_PATTERN);
@@ -856,7 +921,10 @@ public class NotificationService {
                         : PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
-    public void cancelIncomingCallNotification() {
+    public synchronized void cancelIncomingCallNotification() {
+        experimentalRingingId = null;
+        experimentalRingingCall = null;
+        experimentalRingingChannel = null;
         cancel(INCOMING_CALL_NOTIFICATION_ID);
         // The ringtone workaround plays via a manually-started, manually-looped MediaPlayer,
         // entirely independent of the notification channel's own sound -- cancelling the
@@ -866,7 +934,8 @@ public class NotificationService {
         stopRingtoneWorkaround();
     }
 
-    public boolean stopSoundAndVibration() {
+    public synchronized boolean stopSoundAndVibration() {
+        if (experimentalRingingCall != null) experimentalRingingCall.silenceExperimentalRinging();
         final var jingleRtpConnection = mXmppConnectionService.getOngoingRtpConnection();
         if (jingleRtpConnection == null) {
             return false;

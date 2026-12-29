@@ -78,6 +78,48 @@ public class CallIntegration extends Connection {
     private boolean isMicrophoneEnabled = true;
 
     private Callback callback = null;
+    private final ExperimentalCallSounds experimentalSounds;
+    private final CallSoundCue incomingCue;
+    private volatile boolean experimentalFailed;
+    private volatile Runnable incomingSoundFallback;
+    private volatile boolean endingSoundRequested;
+
+    public void callSound(final CallSoundCue cue) {
+        if (experimentalSounds != null && !experimentalFailed) experimentalSounds.play(cue);
+    }
+
+    boolean hasExperimentalCallSounds() {
+        return experimentalSounds != null && !experimentalFailed;
+    }
+
+    boolean startExperimentalRinging(final Runnable fallback) {
+        if (experimentalSounds == null || experimentalFailed) return false;
+        incomingSoundFallback = fallback;
+        return experimentalSounds.play(incomingCue);
+    }
+
+    void silenceExperimentalRinging() {
+        if (experimentalSounds != null) experimentalSounds.silence();
+    }
+
+    private boolean endExperimentalSound() {
+        if (experimentalSounds == null || experimentalFailed) return false;
+        endingSoundRequested = true;
+        return experimentalSounds.play(CallSoundCue.ENDING);
+    }
+
+    private void onExperimentalSoundFailure() {
+        experimentalFailed = true;
+        if (endingSoundRequested || getState() == STATE_DISCONNECTED) return;
+        setRingbackRequested(true);
+        if (getState() == STATE_RINGING && incomingSoundFallback != null) {
+            incomingSoundFallback.run();
+        } else if (getState() == STATE_DIALING && notSelfManaged(context)) {
+            requireAppRtcAudioManager().startRingBack();
+        } else if (getState() == STATE_ACTIVE) {
+            startTone(DEFAULT_TONE_VOLUME, ToneGenerator.TONE_CDMA_ANSWER, 100);
+        }
+    }
 
     public CallIntegration(final Context context) {
         this.context = context.getApplicationContext();
@@ -93,7 +135,14 @@ public class CallIntegration extends Connection {
             this.appRTCAudioManager = new AppRTCAudioManager(context);
             this.appRTCAudioManager.setAudioManagerEvents(this::onAudioDeviceChanged);
         }
-        setRingbackRequested(true);
+        final var settings = new AppSettings(this.context);
+        experimentalSounds = settings.useExperimentalCallSounds()
+                ? new ExperimentalCallSounds(this.context, this::onExperimentalSoundFailure) : null;
+        incomingCue = settings.useCalmCallRingtone() ? CallSoundCue.CALM : CallSoundCue.BRIGHT;
+        if (this.appRTCAudioManager != null && experimentalSounds != null) {
+            this.appRTCAudioManager.setCallSoundFocusListener(experimentalSounds::onCallFocusChanged);
+        }
+        setRingbackRequested(experimentalSounds == null);
         setConnectionCapabilities(CAPABILITY_MUTE | CAPABILITY_RESPOND_VIA_TEXT);
         this.transactionalIntegration =
                 Build.VERSION.SDK_INT >= 35
@@ -409,14 +458,18 @@ public class CallIntegration extends Connection {
             }
         }
         if (notSelfManaged(context)) {
-            if (state == STATE_DIALING) {
+            if (state == STATE_DIALING && (experimentalSounds == null || experimentalFailed)) {
                 requireAppRtcAudioManager().startRingBack();
             } else {
                 requireAppRtcAudioManager().stopRingBack();
             }
         }
         if (state == STATE_ACTIVE) {
-            startTone(DEFAULT_TONE_VOLUME, ToneGenerator.TONE_CDMA_ANSWER, 100);
+            if (experimentalSounds == null || experimentalFailed) {
+                startTone(DEFAULT_TONE_VOLUME, ToneGenerator.TONE_CDMA_ANSWER, 100);
+            } else {
+                experimentalSounds.play(CallSoundCue.ACCEPTED);
+            }
         } else if (state == STATE_DISCONNECTED) {
             final var audioManager = this.appRTCAudioManager;
             if (audioManager != null && !usesTransactionalIntegration()) {
@@ -427,7 +480,7 @@ public class CallIntegration extends Connection {
 
     public void success() {
         Log.d(Config.LOGTAG, "CallIntegration.success()");
-        startTone(DEFAULT_TONE_VOLUME, ToneGenerator.TONE_CDMA_CONFIRM, 600);
+        if (!endExperimentalSound()) startTone(DEFAULT_TONE_VOLUME, ToneGenerator.TONE_CDMA_CONFIRM, 600);
         this.destroyWithDelay(new DisconnectCause(DisconnectCause.LOCAL, null), 600);
     }
 
@@ -442,24 +495,26 @@ public class CallIntegration extends Connection {
 
     public void error() {
         Log.d(Config.LOGTAG, "CallIntegration.error()");
-        startTone(DEFAULT_TONE_VOLUME, ToneGenerator.TONE_CDMA_CONFIRM, 600);
+        if (!endExperimentalSound()) startTone(DEFAULT_TONE_VOLUME, ToneGenerator.TONE_CDMA_CONFIRM, 600);
         this.destroyWithDelay(new DisconnectCause(DisconnectCause.ERROR, null), 600);
     }
 
     public void retracted() {
         Log.d(Config.LOGTAG, "CallIntegration.retracted()");
+        endExperimentalSound();
         // an alternative cause would be LOCAL
         this.destroyWith(new DisconnectCause(DisconnectCause.CANCELED, null));
     }
 
     public void rejected() {
         Log.d(Config.LOGTAG, "CallIntegration.rejected()");
+        endExperimentalSound();
         this.destroyWith(new DisconnectCause(DisconnectCause.REJECTED, null));
     }
 
     public void busy() {
         Log.d(Config.LOGTAG, "CallIntegration.busy()");
-        startTone(80, ToneGenerator.TONE_CDMA_NETWORK_BUSY, 2500);
+        if (!endExperimentalSound()) startTone(80, ToneGenerator.TONE_CDMA_NETWORK_BUSY, 2500);
         this.destroyWithDelay(new DisconnectCause(DisconnectCause.BUSY, null), 2500);
     }
 
@@ -628,6 +683,8 @@ public class CallIntegration extends Connection {
     }
 
     private void destroyCallIntegration() {
+        incomingSoundFallback = null;
+        if (experimentalSounds != null && !endingSoundRequested) experimentalSounds.close();
         if (transactionalIntegration != null) {
             transactionalIntegration.onStateChanged(STATE_DISCONNECTED);
         }

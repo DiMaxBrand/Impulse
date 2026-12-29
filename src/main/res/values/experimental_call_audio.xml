@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="experimental_call_ringtones">
+        <item>@string/experimental_call_ringtone_bright</item>
+        <item>@string/experimental_call_ringtone_calm</item>
+    </string-array>
+    <string-array name="experimental_call_ringtone_values" translatable="false">
+        <item>bright</item>
+        <item>calm</item>
+    </string-array>
+</resources>

@@ -1712,7 +1712,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
         if (CallIntegration.selfManaged(xmppConnectionService)) {
             return;
         }
-        xmppConnectionService.getNotificationService().startRinging(id, getMedia());
+        xmppConnectionService.getNotificationService().startRinging(id, getMedia(), callIntegration);
     }
 
     private synchronized void ringingTimeout() {
@@ -2130,12 +2130,16 @@ public class JingleRtpConnection extends AbstractJingleConnection
         switch (this.state) {
             case NULL, PROPOSED, SESSION_INITIALIZED -> {
                 if (isInitiator()) {
+                    if (this.state == State.SESSION_INITIALIZED) {
+                        this.callIntegration.callSound(eu.siacs.conversations.services.CallSoundCue.CALLING);
+                    }
                     this.callIntegration.setDialing();
                 } else {
                     this.callIntegration.setRinging();
                 }
             }
             case PROCEED, SESSION_INITIALIZED_PRE_APPROVED -> {
+                this.callIntegration.callSound(eu.siacs.conversations.services.CallSoundCue.CONNECTING);
                 if (isInitiator()) {
                     this.callIntegration.setDialing();
                 } else {
@@ -2143,6 +2147,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
                 }
             }
             case SESSION_ACCEPTED -> {
+                this.callIntegration.callSound(eu.siacs.conversations.services.CallSoundCue.CONNECTING);
                 if (isPeerConnectionConnected()) {
                     this.callIntegration.setActive();
                 } else {
@@ -2798,7 +2803,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
             return;
         }
         // TODO apparently this can be called too early as well?
-        xmppConnectionService.getNotificationService().startRinging(id, getMedia());
+        xmppConnectionService.getNotificationService().startRinging(id, getMedia(), callIntegration);
     }
 
     @Override
