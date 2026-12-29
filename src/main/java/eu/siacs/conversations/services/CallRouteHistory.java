@@ -4,7 +4,7 @@ package eu.siacs.conversations.services;
 final class CallRouteHistory {
 
     static boolean prefersSpeaker(final String outcomes) {
-        return "SSS".equals(outcomes);
+        return outcomes.length() == 3 && outcomes.chars().filter(c -> c == 'S').count() >= 2;
     }
 
     static String append(final String outcomes, final boolean usedSpeaker) {

@@ -9,12 +9,21 @@ import org.junit.Test;
 
 public class CallRouteHistoryTest {
     @Test
-    public void learnsOnlyFromThreeMostRecentCalls() {
+    public void learnsTheMajorityOfThreeMostRecentCalls() {
+        assertFalse(CallRouteHistory.prefersSpeaker(""));
         assertFalse(CallRouteHistory.prefersSpeaker("SS"));
-        assertFalse(CallRouteHistory.prefersSpeaker("SNS"));
-        assertTrue(CallRouteHistory.prefersSpeaker(CallRouteHistory.append("NSS", true)));
-        assertEquals("SSN", CallRouteHistory.append("SSS", false));
-        assertFalse(CallRouteHistory.prefersSpeaker("SSN"));
+        for (final var outcomes : new String[] {"SSS", "SNS", "SSN", "NSS"}) {
+            assertTrue(CallRouteHistory.prefersSpeaker(outcomes));
+        }
+        for (final var outcomes : new String[] {"SNN", "NSN", "NNS", "NNN"}) {
+            assertFalse(CallRouteHistory.prefersSpeaker(outcomes));
+        }
+        final var speakerThenOneEarpiece = CallRouteHistory.append("SSS", false);
+        assertTrue(CallRouteHistory.prefersSpeaker(speakerThenOneEarpiece));
+        assertFalse(CallRouteHistory.prefersSpeaker(CallRouteHistory.append(speakerThenOneEarpiece, false)));
+        final var earpieceThenOneSpeaker = CallRouteHistory.append("NNN", true);
+        assertFalse(CallRouteHistory.prefersSpeaker(earpieceThenOneSpeaker));
+        assertTrue(CallRouteHistory.prefersSpeaker(CallRouteHistory.append(earpieceThenOneSpeaker, true)));
     }
 
     @Test
