@@ -2020,4 +2020,9 @@
     <string name="profile_top_edge_color">Цвет верхнего края</string>
     <string name="profile_top_edge_black">Чёрный</string>
     <string name="profile_top_edge_white">Белый</string>
+    <string name="experimental_call_sounds_title">Экспериментальные звуки звонков</string>
+    <string name="experimental_call_sounds_summary">Адаптивные звуки звонков с плавными переходами. Экспериментальная функция.</string>
+    <string name="experimental_call_ringtone_title">Мелодия входящего звонка</string>
+    <string name="experimental_call_ringtone_bright">Яркая</string>
+    <string name="experimental_call_ringtone_calm">Спокойная</string>
 </resources>

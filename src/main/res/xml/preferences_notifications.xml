@@ -44,6 +44,19 @@
         android:ringtoneType="ringtone"
         android:summary="@string/pref_call_ringtone_summary"
         android:title="@string/pref_ringtone" />
+    <SwitchPreferenceCompat
+        android:defaultValue="false"
+        android:key="experimental_call_sounds"
+        android:summary="@string/experimental_call_sounds_summary"
+        android:title="@string/experimental_call_sounds_title" />
+    <ListPreference
+        android:defaultValue="bright"
+        android:dependency="experimental_call_sounds"
+        android:entries="@array/experimental_call_ringtones"
+        android:entryValues="@array/experimental_call_ringtone_values"
+        android:key="experimental_call_ringtone"
+        android:summary="%s"
+        android:title="@string/experimental_call_ringtone_title" />
     <Preference
         android:icon="@drawable/ic_smartphone_24dp"
         android:key="fullscreen_notification"

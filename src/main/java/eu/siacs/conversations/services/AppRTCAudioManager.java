@@ -65,6 +65,11 @@ public class AppRTCAudioManager {
     private final BroadcastReceiver wiredHeadsetReceiver;
     // Callback method for changes in audio focus.
     @Nullable private AudioManager.OnAudioFocusChangeListener audioFocusChangeListener;
+    @Nullable private java.util.function.Consumer<Boolean> callSoundFocusListener;
+
+    void setCallSoundFocusListener(final java.util.function.Consumer<Boolean> listener) {
+        this.callSoundFocusListener = listener;
+    }
     private ScheduledFuture<?> ringBackFuture;
 
     public AppRTCAudioManager(final Context context) {
@@ -142,6 +147,9 @@ public class AppRTCAudioManager {
                                     default -> "AUDIOFOCUS_INVALID";
                                 };
                         Log.d(Config.LOGTAG, "onAudioFocusChange: " + typeOfChange);
+                        if (callSoundFocusListener != null) {
+                            callSoundFocusListener.accept(focusChange > 0);
+                        }
                     }
                 };
         // Request exclusive audio playout focus (no ducking) so other apps playing media (e.g.
@@ -152,6 +160,9 @@ public class AppRTCAudioManager {
                         audioFocusChangeListener,
                         AudioManager.STREAM_VOICE_CALL,
                         AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE);
+        if (callSoundFocusListener != null) {
+            callSoundFocusListener.accept(result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+        }
         if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             Log.d(Config.LOGTAG, "Audio focus request granted for VOICE_CALL streams");
         } else {

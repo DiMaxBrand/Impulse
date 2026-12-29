@@ -233,6 +233,10 @@ class JingleManager(
             }
         } else if (addressedDirectly && message is Ringing) {
             Log.d(Config.LOGTAG, account.jid.asBareJid().toString() + ": " + from + " started ringing")
+            synchronized(rtpSessionProposals) {
+                getRtpSessionProposal(from.asBareJid(), id.sessionId)?.callIntegration
+                    ?.callSound(eu.siacs.conversations.services.CallSoundCue.RINGING)
+            }
             updateProposedSessionDiscovered(from, id.sessionId, DeviceDiscoveryState.DISCOVERED)
         } else {
             Log.d(
@@ -781,6 +785,7 @@ class JingleManager(
                 Config.DEVICE_DISCOVERY_TIMEOUT.toLong(),
                 TimeUnit.MILLISECONDS
             )
+            callIntegration.callSound(eu.siacs.conversations.services.CallSoundCue.DISCOVERING)
             this.sendSessionProposal(proposal)
             return proposal
         }
@@ -954,6 +959,9 @@ class JingleManager(
             }
 
             this.rtpSessionProposals[sessionProposal!!] = target
+            if (target == DeviceDiscoveryState.SEARCHING_ACKNOWLEDGED || target == DeviceDiscoveryState.DISCOVERED) {
+                sessionProposal.callIntegration.callSound(eu.siacs.conversations.services.CallSoundCue.CALLING)
+            }
 
             if (endUserState == RtpEndUserState.RINGING) {
                 sessionProposal.callIntegration.setDialing()
