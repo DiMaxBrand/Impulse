@@ -1204,6 +1204,8 @@
     <string name="video_is_enabled_tap_to_disable">Видео активно. Нажмите для выключения.</string>
     <string name="pref_create_backup_one_off_summary">Создать разовую резервную копию</string>
     <string name="your_avatar_tap_to_select_new_avatar">Ваш аватар. Нажмите, чтобы выбрать новый аватар в галерее.</string>
+    <string name="pref_sounds_title">Звуки</string>
+    <string name="pref_sounds_summary">Мелодии звонков, вибрация и настройки уведомлений</string>
     <string name="pref_notifications_summary">Период отсрочки, мелодия звонка, вибрация, неизвестные</string>
     <string name="could_not_disable_video">Невозможно отключить видео.</string>
     <string name="delete_pgp_key">Удалить ключ OpenPGP</string>
@@ -2037,6 +2039,7 @@
     <string name="rtp_state_busy">Абонент занят</string>
     <string name="call_output_default_title">Звук звонков по умолчанию</string>
     <string name="call_output_default_auto">Авто (по последним звонкам)</string>
+    <string name="preview_impulse_ringtone_title">Послушать мелодию Импульса</string>
     <string name="ringtone_offer_title">Попробовать мелодию Импульса?</string>
     <string name="ringtone_offer_description">Хотите отличать звонки из Импульса от других? Послушайте мелодию Импульса и выберите её или оставьте свою. Звуки исходящих звонков не изменятся.</string>
     <string name="ringtone_offer_preview">Послушать</string>

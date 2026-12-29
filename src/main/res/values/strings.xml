@@ -1190,6 +1190,8 @@
     <string name="unified_push_summary">Notification relay for UnifiedPush compatible third party apps</string>
     <string name="notifications">Notifications</string>
     <string name="pref_attachments_summary">File size, Image compression, Video quality</string>
+    <string name="pref_sounds_title">Sounds</string>
+    <string name="pref_sounds_summary">Ringtones, vibration, and notification settings</string>
     <string name="pref_notifications_summary">Grace period, Ringtone, Vibration, Strangers</string>
     <string name="pref_category_sending">Sending</string>
     <string name="pref_category_receiving">Receiving</string>
@@ -1969,6 +1971,7 @@
     <string name="rtp_state_busy">Busy</string>
     <string name="call_output_default_title">Default call audio</string>
     <string name="call_output_default_auto">Auto (learn from recent calls)</string>
+    <string name="preview_impulse_ringtone_title">Preview Impulse ringtone</string>
     <string name="ringtone_offer_title">Try the Impulse ringtone?</string>
     <string name="ringtone_offer_description">Want to tell Impulse calls apart from other calls? Preview the Impulse ringtone, then switch to it or keep yours. Outgoing call sounds stay the same.</string>
     <string name="ringtone_offer_preview">Play preview</string>

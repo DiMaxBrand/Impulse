@@ -62,6 +62,11 @@
         android:persistent="false"
         android:summary="@string/custom_incoming_ringtone_summary"
         android:title="@string/custom_incoming_ringtone_title" />
+    <Preference
+        android:icon="@drawable/ic_play_arrow_24dp"
+        android:key="preview_impulse_ringtone"
+        android:persistent="false"
+        android:title="@string/preview_impulse_ringtone_title" />
     <ListPreference
         android:defaultValue="bright"
         android:entries="@array/experimental_call_ringtones"

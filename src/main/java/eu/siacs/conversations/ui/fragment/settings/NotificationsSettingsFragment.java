@@ -21,6 +21,7 @@ import eu.siacs.conversations.Config;
 import eu.siacs.conversations.R;
 import eu.siacs.conversations.services.CallIntegration;
 import eu.siacs.conversations.services.NotificationService;
+import eu.siacs.conversations.ui.IncomingRingtoneOffer;
 import eu.siacs.conversations.ui.activity.result.PickRingtone;
 import eu.siacs.conversations.utils.Compatibility;
 
@@ -115,6 +116,11 @@ public class NotificationsSettingsFragment extends XmppPreferenceFragment {
                 return true;
             });
         }
+        final Preference preview = findPreference("preview_impulse_ringtone");
+        if (preview != null) {
+            preview.setOnPreferenceClickListener(preference ->
+                    IncomingRingtoneOffer.showFromSettings(getParentFragmentManager()));
+        }
         refreshRingtonePreferences();
     }
 
@@ -125,6 +131,8 @@ public class NotificationsSettingsFragment extends XmppPreferenceFragment {
         if (custom == null || ringtone == null || impulseRingtone == null) return;
         final AppSettings settings = appSettings();
         final boolean newSounds = settings.useExperimentalCallSounds();
+        final Preference preview = findPreference("preview_impulse_ringtone");
+        if (preview != null) preview.setVisible(newSounds);
         final boolean useCustom = settings.useCustomIncomingRingtone(
                 NotificationService.hasOwnIncomingCallRingtone(requireContext()));
         custom.setChecked(useCustom);
@@ -181,7 +189,7 @@ public class NotificationsSettingsFragment extends XmppPreferenceFragment {
     @Override
     public void onStart() {
         super.onStart();
-        requireActivity().setTitle(R.string.notifications);
+        requireActivity().setTitle(R.string.pref_sounds_title);
     }
 
     @Override

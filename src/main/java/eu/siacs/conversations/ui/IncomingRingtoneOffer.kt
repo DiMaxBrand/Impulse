@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentManager
 import androidx.preference.PreferenceManager
 import eu.siacs.conversations.AppSettings
 import eu.siacs.conversations.R
@@ -62,6 +63,7 @@ class IncomingRingtoneOffer : DialogFragment() {
         Dialog(requireContext(), android.R.style.Theme_Translucent_NoTitleBar).apply {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             window?.setDimAmount(0f)
+            setCanceledOnTouchOutside(false)
             setVolumeControlStream(AudioManager.STREAM_RING)
         }
 
@@ -73,7 +75,8 @@ class IncomingRingtoneOffer : DialogFragment() {
             ImpulseExpressiveTheme {
                 GlassDropCard(
                     enabled = LiquidGlass.enabled(requireContext()),
-                    onDismiss = { finish(null) },
+                    // An accidental tap on the dimmed area must not consume the launch offer.
+                    onDismiss = {},
                 ) {
                     Column(
                         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -132,7 +135,7 @@ class IncomingRingtoneOffer : DialogFragment() {
     }
 
     override fun onCancel(dialog: DialogInterface) {
-        saveChoice(null)
+        if (arguments?.getBoolean(ARG_MANUAL) != true) saveChoice(null)
         super.onCancel(dialog)
     }
 
@@ -141,7 +144,7 @@ class IncomingRingtoneOffer : DialogFragment() {
         super.onPause()
     }
 
-    private fun finish(useOwn: Boolean?) {
+    private fun finish(useOwn: Boolean) {
         stopPreview()
         saveChoice(useOwn)
         dismiss()
@@ -223,6 +226,7 @@ class IncomingRingtoneOffer : DialogFragment() {
     companion object {
         const val TAG = "IncomingRingtoneOffer"
         private const val PREF_OFFER_SEEN = "incoming_ringtone_offer_seen"
+        private const val ARG_MANUAL = "manual_preview"
 
         @JvmStatic
         fun maybeShow(activity: FragmentActivity) {
@@ -236,6 +240,16 @@ class IncomingRingtoneOffer : DialogFragment() {
                 || !NotificationService.hasOwnIncomingCallRingtone(activity)
             ) return
             IncomingRingtoneOffer().showNow(fragments, TAG)
+        }
+
+        // Settings is always an explicit entry point, independent of the one-time launch flag.
+        @JvmStatic
+        fun showFromSettings(fragments: FragmentManager): Boolean {
+            if (fragments.isStateSaved || fragments.findFragmentByTag(TAG) != null) return false
+            IncomingRingtoneOffer().apply {
+                arguments = Bundle().apply { putBoolean(ARG_MANUAL, true) }
+            }.showNow(fragments, TAG)
+            return true
         }
     }
 }

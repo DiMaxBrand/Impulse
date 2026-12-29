@@ -357,8 +357,8 @@ class AccountsHubActivity : XmppActivity(), OnAccountUpdate {
                 getString(R.string.pref_privacy_summary), settingsPage(pkg + "PrivacySettingsFragment")))
             add(SettingsEntry(R.drawable.ic_lightbulb_24dp, getString(R.string.pref_presence_settings),
                 getString(R.string.pref_presence_settings_summary), settingsPage(pkg + "AvailabilitySettingsFragment")))
-            add(SettingsEntry(R.drawable.ic_notifications_24dp, getString(R.string.notifications),
-                getString(R.string.pref_notifications_summary), settingsPage(pkg + "NotificationsSettingsFragment")))
+            add(SettingsEntry(R.drawable.ic_volume_up_24dp, getString(R.string.pref_sounds_title),
+                getString(R.string.pref_sounds_summary), settingsPage(pkg + "NotificationsSettingsFragment")))
             add(SettingsEntry(R.drawable.ic_attachment_24dp, getString(R.string.pref_attachments),
                 getString(R.string.pref_attachments_summary), settingsPage(pkg + "AttachmentsSettingsFragment")))
             add(SettingsEntry(R.drawable.ic_settings_ethernet_24dp, getString(R.string.pref_connection_options),
