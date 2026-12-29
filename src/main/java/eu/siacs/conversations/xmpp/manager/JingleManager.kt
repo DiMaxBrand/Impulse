@@ -755,10 +755,10 @@ class JingleManager(
             )
             callIntegration.setInitialized()
             callIntegration.setInitialAudioDevice(CallIntegration.initialAudioDevice(media))
-            callIntegration.startAudioRouting()
             val proposal = RtpSessionProposal.of(with.asBareJid(), media, callIntegration)
             callIntegration.setCallback(ProposalStateCallback(proposal))
             this.rtpSessionProposals[proposal] = DeviceDiscoveryState.SEARCHING
+            callIntegration.startOutgoingAudioRouting()
             this.service.notifyJingleRtpConnectionUpdate(
                 account, proposal.with, proposal.sessionId, RtpEndUserState.FINDING_DEVICE
             )

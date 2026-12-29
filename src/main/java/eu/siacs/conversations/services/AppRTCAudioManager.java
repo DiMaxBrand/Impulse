@@ -98,6 +98,10 @@ public class AppRTCAudioManager {
         AppRTCUtils.logDeviceInfo(Config.LOGTAG);
     }
 
+    boolean isRunning() {
+        return amState == AudioManagerState.RUNNING;
+    }
+
     public void setAudioManagerEvents(final AudioManagerEvents audioManagerEvents) {
         this.audioManagerEvents = audioManagerEvents;
     }

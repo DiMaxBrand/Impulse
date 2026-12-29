@@ -1388,7 +1388,8 @@ public class RtpSessionActivity extends XmppActivity
             case EARPIECE -> R.drawable.ic_volume_off_24dp;
             case WIRED_HEADSET -> R.drawable.ic_headset_mic_24dp;
             case BLUETOOTH -> R.drawable.ic_bluetooth_audio_24dp;
-            default -> R.drawable.ic_volume_up_24dp;
+            case SPEAKER_PHONE -> R.drawable.ic_volume_up_24dp;
+            default -> R.drawable.ic_settings_24dp;
         };
     }
 
@@ -1486,8 +1487,8 @@ public class RtpSessionActivity extends XmppActivity
                 description = R.string.call_is_using_bluetooth;
             }
             default -> {
-                button.setImageResource(R.drawable.ic_volume_up_24dp);
-                description = R.string.call_is_using_speaker;
+                button.setImageResource(R.drawable.ic_settings_24dp);
+                description = R.string.audio_output_choose;
             }
         }
         // Any route with an alternative opens the picker -- Bluetooth and wired headset used to be

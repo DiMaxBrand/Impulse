@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="call_output_default_entries">
+        <item>@string/call_output_default_auto</item>
+        <item>@string/audio_output_earpiece</item>
+        <item>@string/audio_output_speaker</item>
+    </string-array>
+    <string-array name="call_output_default_values" translatable="false">
+        <item>auto</item>
+        <item>earpiece</item>
+        <item>speaker</item>
+    </string-array>
+</resources>

@@ -114,7 +114,7 @@ class IncomingCallState {
     private var avatarKeyState by mutableStateOf<String?>(null)
     private var hintState by mutableStateOf(false)
     private var micOnState by mutableStateOf(true)
-    private var audioIconState by mutableIntStateOf(R.drawable.ic_volume_up_24dp)
+    private var audioIconState by mutableIntStateOf(R.drawable.ic_settings_24dp)
     private var audioChoicesState by mutableIntStateOf(0)
     private var durationState by mutableStateOf("")
     private var statusState by mutableStateOf("")

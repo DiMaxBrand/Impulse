@@ -2035,4 +2035,6 @@
     <string name="rtp_state_ended">Вызов завершён</string>
     <string name="rtp_state_declined">Вызов отклонён</string>
     <string name="rtp_state_busy">Абонент занят</string>
+    <string name="call_output_default_title">Звук звонков по умолчанию</string>
+    <string name="call_output_default_auto">Авто (по последним звонкам)</string>
 </resources>

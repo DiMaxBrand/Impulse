@@ -44,6 +44,13 @@
         android:ringtoneType="ringtone"
         android:summary="@string/pref_call_ringtone_summary"
         android:title="@string/pref_ringtone" />
+    <ListPreference
+        android:defaultValue="auto"
+        android:entries="@array/call_output_default_entries"
+        android:entryValues="@array/call_output_default_values"
+        android:key="call_output_default"
+        android:summary="%s"
+        android:title="@string/call_output_default_title" />
     <SwitchPreferenceCompat
         android:defaultValue="false"
         android:disableDependentsState="true"

@@ -6,16 +6,21 @@ import android.media.AudioManager;
 import android.media.ToneGenerator;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.os.OutcomeReceiver;
 import android.telecom.CallAudioState;
 import android.telecom.CallEndpoint;
 import android.telecom.CallEndpointException;
 import android.telecom.Connection;
 import android.telecom.DisconnectCause;
+import android.telecom.VideoProfile;
 import android.util.Log;
 import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.RequiresApi;
+import androidx.preference.PreferenceManager;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
@@ -69,7 +74,21 @@ public class CallIntegration extends Connection {
     private final TransactionalCallIntegration transactionalIntegration;
     private AudioDevice initialAudioDevice = null;
 
-    private boolean isAudioRoutingRequested = false;
+    private static final long STARTUP_SOUND_ROUTE_TIMEOUT_MS = 650;
+    private static final String CALL_OUTPUT_DEFAULT = "call_output_default";
+    private static final String CALL_OUTPUT_HISTORY = "call_output_recent";
+    private final CallRouteHistory.Sample routeSample = new CallRouteHistory.Sample();
+    private final Handler callAudioHandler = new Handler(Looper.getMainLooper());
+    private final Object startupSoundLock = new Object();
+    private final Runnable startupSoundTimeout = () -> flushStartupSound(true);
+    private CallSoundCue pendingStartupSound;
+    private boolean startupSoundWaitElapsed;
+    private volatile AudioDevice observedAudioDevice = AudioDevice.NONE;
+    private volatile AudioDevice startupTarget = AudioDevice.NONE;
+    private volatile boolean usingHeadsetPriority;
+    private volatile boolean isAudioRoutingRequested = false;
+    private volatile boolean userSelectedRoute;
+    private boolean hasActiveVoiceSample;
     private final AtomicBoolean initialAudioDeviceConfigured = new AtomicBoolean(false);
     private final AtomicBoolean delayedDestructionInitiated = new AtomicBoolean(false);
     private final AtomicBoolean isDestroyed = new AtomicBoolean(false);
@@ -85,7 +104,50 @@ public class CallIntegration extends Connection {
     private volatile boolean endingSoundRequested;
 
     public void callSound(final CallSoundCue cue) {
-        if (experimentalSounds != null && !experimentalFailed) experimentalSounds.play(cue);
+        if (experimentalSounds == null || experimentalFailed || endingSoundRequested) return;
+        synchronized (startupSoundLock) {
+            if (startupRouteReady() || !isStartupCue(cue)) {
+                clearStartupSound();
+                experimentalSounds.play(cue);
+            } else if (pendingStartupSound == null || cue.getRank() > pendingStartupSound.getRank()) {
+                if (pendingStartupSound == null) {
+                    startupSoundWaitElapsed = false;
+                    callAudioHandler.postDelayed(
+                            startupSoundTimeout, STARTUP_SOUND_ROUTE_TIMEOUT_MS);
+                }
+                pendingStartupSound = cue;
+            }
+        }
+    }
+
+    private static boolean isStartupCue(final CallSoundCue cue) {
+        return cue == CallSoundCue.DISCOVERING || cue == CallSoundCue.CALLING
+                || cue == CallSoundCue.RINGING || cue == CallSoundCue.CONNECTING;
+    }
+
+    private boolean startupRouteReady() {
+        final var actual = observedAudioDevice;
+        return actual != AudioDevice.NONE
+                && (userSelectedRoute || (initialAudioDeviceConfigured.get() && startupTarget == actual));
+    }
+
+    private void clearStartupSound() {
+        callAudioHandler.removeCallbacks(startupSoundTimeout);
+        pendingStartupSound = null;
+    }
+
+    private void flushStartupSound(final boolean fallback) {
+        synchronized (startupSoundLock) {
+            if (pendingStartupSound == null || endingSoundRequested || isDestroyed()) return;
+            startupSoundWaitElapsed |= fallback;
+            // Do not spill a tone to the phone while a headset route is still being negotiated.
+            if (!startupRouteReady()
+                    && !(startupSoundWaitElapsed && !usingHeadsetPriority
+                            && observedAudioDevice != AudioDevice.NONE)) return;
+            final var cue = pendingStartupSound;
+            clearStartupSound();
+            if (!experimentalFailed) experimentalSounds.play(cue);
+        }
     }
 
     boolean hasExperimentalCallSounds() {
@@ -105,7 +167,10 @@ public class CallIntegration extends Connection {
     private boolean endExperimentalSound() {
         if (experimentalSounds == null || experimentalFailed) return false;
         endingSoundRequested = true;
-        return experimentalSounds.play(CallSoundCue.ENDING);
+        synchronized (startupSoundLock) {
+            clearStartupSound();
+            return experimentalSounds.play(CallSoundCue.ENDING);
+        }
     }
 
     private void onExperimentalSoundFailure() {
@@ -267,6 +332,11 @@ public class CallIntegration extends Connection {
     }
 
     public void setAudioDevice(final AudioDevice audioDevice) {
+        userSelectedRoute = true;
+        applyAudioDevice(audioDevice);
+    }
+
+    private void applyAudioDevice(final AudioDevice audioDevice) {
         if (usesTransactionalIntegration()) {
             transactionalIntegration.selectAudioDevice(audioDevice);
             return;
@@ -284,8 +354,10 @@ public class CallIntegration extends Connection {
 
     public void setAudioDeviceWhenAvailable(final AudioDevice audioDevice) {
         final var available = getAudioDevices();
-        if (available.contains(audioDevice) && !available.contains(AudioDevice.BLUETOOTH)) {
-            this.setAudioDevice(audioDevice);
+        if (!userSelectedRoute && available.contains(audioDevice)
+                && !available.contains(AudioDevice.BLUETOOTH)
+                && !available.contains(AudioDevice.WIRED_HEADSET)) {
+            this.applyAudioDevice(audioDevice);
         } else {
             Log.d(
                     Config.LOGTAG,
@@ -465,12 +537,26 @@ public class CallIntegration extends Connection {
             }
         }
         if (state == STATE_ACTIVE) {
+            if (!hasActiveVoiceSample && !VideoProfile.isVideo(getVideoState())) {
+                hasActiveVoiceSample = true;
+                routeSample.start(SystemClock.elapsedRealtime(), observedAudioDevice != AudioDevice.NONE,
+                        observedAudioDevice == AudioDevice.SPEAKER_PHONE);
+            }
             if (experimentalSounds == null || experimentalFailed) {
                 startTone(DEFAULT_TONE_VOLUME, ToneGenerator.TONE_CDMA_ANSWER, 100);
             } else {
-                experimentalSounds.play(CallSoundCue.ACCEPTED);
+                callSound(CallSoundCue.ACCEPTED);
             }
         } else if (state == STATE_DISCONNECTED) {
+            final Boolean speaker = routeSample.finish(SystemClock.elapsedRealtime());
+            if (speaker != null && !VideoProfile.isVideo(getVideoState())) {
+                final var preferences = PreferenceManager.getDefaultSharedPreferences(context);
+                preferences.edit().putString(CALL_OUTPUT_HISTORY,
+                        CallRouteHistory.append(preferences.getString(CALL_OUTPUT_HISTORY, ""), speaker)).apply();
+            }
+            synchronized (startupSoundLock) {
+                clearStartupSound();
+            }
             final var audioManager = this.appRTCAudioManager;
             if (audioManager != null && !usesTransactionalIntegration()) {
                 audioManager.executeOnMain(audioManager::stop);
@@ -567,37 +653,31 @@ public class CallIntegration extends Connection {
     void onAudioDeviceChanged(
             final CallIntegration.AudioDevice selectedAudioDevice,
             final Set<CallIntegration.AudioDevice> availableAudioDevices) {
+        observedAudioDevice = selectedAudioDevice == null ? AudioDevice.NONE : selectedAudioDevice;
+        routeSample.route(SystemClock.elapsedRealtime(), observedAudioDevice != AudioDevice.NONE,
+                observedAudioDevice == AudioDevice.SPEAKER_PHONE);
         if (isAudioRoutingRequested) {
             configureInitialAudioDevice(availableAudioDevices);
         }
+        flushStartupSound(false);
         final var callback = this.callback;
-        if (callback == null) {
-            return;
+        if (callback != null) {
+            callback.onAudioDeviceChanged(observedAudioDevice, availableAudioDevices);
         }
-        callback.onAudioDeviceChanged(selectedAudioDevice, availableAudioDevices);
     }
 
     private void configureInitialAudioDevice(final Set<AudioDevice> availableAudioDevices) {
-        final var initialAudioDevice = this.initialAudioDevice;
-        if (initialAudioDevice == null) {
-            Log.d(Config.LOGTAG, "skipping configureInitialAudioDevice()");
-            return;
-        }
-        final var target = this.initialAudioDevice;
-        if (!availableAudioDevices.contains(target)) {
-            return; // Endpoint flows can initially be empty; wait for the real device list.
-        }
-        if (this.initialAudioDeviceConfigured.compareAndSet(false, true)) {
-            if (availableAudioDevices.contains(target)
-                    && !availableAudioDevices.contains(AudioDevice.BLUETOOTH)) {
-                setAudioDevice(target);
-                Log.d(Config.LOGTAG, "configured initial audio device: " + target);
-            } else {
-                Log.d(
-                        Config.LOGTAG,
-                        "not setting initial audio device. available devices: "
-                                + availableAudioDevices);
-            }
+        if (initialAudioDevice == null || availableAudioDevices.isEmpty() || userSelectedRoute
+                || initialAudioDeviceConfigured.get()) return;
+        final var target = CallAudioRoutePolicy.choose(
+                availableAudioDevices, AudioDevice.NONE, initialAudioDevice);
+        if (target == AudioDevice.NONE) return;
+        startupTarget = target;
+        usingHeadsetPriority = target == AudioDevice.BLUETOOTH || target == AudioDevice.WIRED_HEADSET;
+        if (initialAudioDeviceConfigured.compareAndSet(false, true)
+                && (usesTransactionalIntegration() || selfManaged())
+                && observedAudioDevice != target) {
+            applyAudioDevice(target);
         }
     }
 
@@ -656,7 +736,27 @@ public class CallIntegration extends Connection {
 
     public void setInitialAudioDevice(final AudioDevice audioDevice) {
         Log.d(Config.LOGTAG, "setInitialAudioDevice(" + audioDevice + ")");
-        this.initialAudioDevice = audioDevice;
+        this.initialAudioDevice = audioDevice == AudioDevice.EARPIECE
+                ? preferredVoiceAudioDevice() : audioDevice;
+    }
+
+    private AudioDevice preferredVoiceAudioDevice() {
+        final var preferences = PreferenceManager.getDefaultSharedPreferences(context);
+        return switch (preferences.getString(CALL_OUTPUT_DEFAULT, "auto")) {
+            case "speaker" -> AudioDevice.SPEAKER_PHONE;
+            case "earpiece" -> AudioDevice.EARPIECE;
+            default -> CallRouteHistory.prefersSpeaker(preferences.getString(CALL_OUTPUT_HISTORY, ""))
+                    ? AudioDevice.SPEAKER_PHONE : AudioDevice.EARPIECE;
+        };
+    }
+
+    public void startOutgoingAudioRouting() {
+        startAudioRouting();
+        if (usesTransactionalIntegration()) {
+            // Register with Telecom at device discovery, before the first communication tone.
+            // Do not invent a signaling state or start legacy ringback.
+            transactionalIntegration.onStateChanged(STATE_DIALING);
+        }
     }
 
     public void startAudioRouting() {
@@ -676,6 +776,9 @@ public class CallIntegration extends Connection {
         final var audioManager = requireAppRtcAudioManager();
         audioManager.executeOnMain(
                 () -> {
+                    if (!audioManager.isRunning() && initialAudioDevice != null) {
+                        audioManager.setDefaultAudioDevice(initialAudioDevice);
+                    }
                     audioManager.start();
                     this.onAudioDeviceChanged(
                             audioManager.getSelectedAudioDevice(), audioManager.getAudioDevices());
@@ -702,6 +805,8 @@ public class CallIntegration extends Connection {
 
     void onTransactionalIntegrationFailed() {
         if (isAudioRoutingRequested && getState() != STATE_DISCONNECTED && !isDestroyed()) {
+            initialAudioDeviceConfigured.set(false);
+            observedAudioDevice = AudioDevice.NONE;
             startAudioRouting();
         }
     }
