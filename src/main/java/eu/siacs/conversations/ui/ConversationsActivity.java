@@ -190,6 +190,7 @@ public class ConversationsActivity extends QrCodeProcessingActivity
         // Once after the update that brought contact birthdays: "you can now set yours".
         BirthdayPromptDialogFragment.maybeShow(this);
         showDialogsIfMainIsOverview();
+        postRingtoneOffer();
     }
 
     private boolean maybeShowWelcome() {
@@ -267,7 +268,9 @@ public class ConversationsActivity extends QrCodeProcessingActivity
                 binding.getRoot()
                         .postDelayed(
                                 () -> {
-                                    if (isFinishing() || isDestroyed()) return;
+                                    if (isFinishing() || isDestroyed()
+                                            || getSupportFragmentManager().findFragmentByTag(
+                                                    IncomingRingtoneOffer.TAG) != null) return;
                                     if (!SetupSchedule.claim()) return;
                                     showCallPermissionDialog();
                                 },
@@ -280,7 +283,9 @@ public class ConversationsActivity extends QrCodeProcessingActivity
         binding.getRoot()
                 .postDelayed(
                         () -> {
-                            if (isFinishing() || isDestroyed()) return;
+                            if (isFinishing() || isDestroyed()
+                                    || getSupportFragmentManager().findFragmentByTag(
+                                            IncomingRingtoneOffer.TAG) != null) return;
                             if (!SetupSchedule.claim()) return;
                             SetupSchedule.noteNotificationSetupShown(this);
                             startActivity(new Intent(this, NotificationSetupActivity.class));
@@ -472,6 +477,16 @@ public class ConversationsActivity extends QrCodeProcessingActivity
         ;
         this.getSupportFragmentManager()
                 .addOnBackStackChangedListener(this::showDialogsIfMainIsOverview);
+        this.getSupportFragmentManager().registerFragmentLifecycleCallbacks(
+                new FragmentManager.FragmentLifecycleCallbacks() {
+                    @Override
+                    public void onFragmentDetached(
+                            @NonNull FragmentManager manager, @NonNull Fragment fragment) {
+                        if (fragment instanceof androidx.fragment.app.DialogFragment) {
+                            postRingtoneOffer();
+                        }
+                    }
+                }, false);
         this.initializeFragments();
         final Intent intent;
         if (savedInstanceState == null) {
@@ -688,6 +703,18 @@ public class ConversationsActivity extends QrCodeProcessingActivity
         if (!maybeShowUpdatedSheet()) {
             maybeShowUpdateSheet();
         }
+        postRingtoneOffer();
+    }
+
+    private void postRingtoneOffer() {
+        if (binding == null) return;
+        binding.getRoot().post(() -> {
+            if (!mActivityPaused && !isFinishing() && !isDestroyed()
+                    && xmppConnectionService != null
+                    && !xmppConnectionService.getAccounts().isEmpty()) {
+                IncomingRingtoneOffer.maybeShow(this);
+            }
+        });
     }
 
     // "Impulse was updated!" on the first launch after an update. Returns true when it is (now)
@@ -707,7 +734,8 @@ public class ConversationsActivity extends QrCodeProcessingActivity
         // (backgrounded again before the network check finished) — unlike the immediate call
         // right after onResume(), which is always safely in a resumed state.
         if (isFinishing() || getSupportFragmentManager().isStateSaved()) return;
-        if (!UpdateSheetFragment.shouldShow(this)) return;
+        if (getSupportFragmentManager().findFragmentByTag(IncomingRingtoneOffer.TAG) != null
+                || !UpdateSheetFragment.shouldShow(this)) return;
         final var existing = getSupportFragmentManager().findFragmentByTag(UpdateSheetFragment.TAG);
         if (existing instanceof UpdateSheetFragment sheet) {
             // Already showing — this call is the async check's onChecked callback completing

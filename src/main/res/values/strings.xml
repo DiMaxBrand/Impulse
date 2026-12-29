@@ -1969,6 +1969,13 @@
     <string name="rtp_state_busy">Busy</string>
     <string name="call_output_default_title">Default call audio</string>
     <string name="call_output_default_auto">Auto (learn from recent calls)</string>
+    <string name="ringtone_offer_title">Try the Impulse ringtone?</string>
+    <string name="ringtone_offer_description">Listen to Impulse’s own ringtone for incoming calls, or keep the one you use now. Outgoing call sounds stay the same.</string>
+    <string name="ringtone_offer_preview">Play preview</string>
+    <string name="ringtone_offer_stop">Stop preview</string>
+    <string name="ringtone_offer_preview_failed">Couldn’t play the preview. You can try again.</string>
+    <string name="ringtone_offer_use_impulse">Use Impulse ringtone</string>
+    <string name="ringtone_offer_keep">Keep my ringtone</string>
     <string name="custom_incoming_ringtone_title">Use your own ringtone</string>
     <string name="custom_incoming_ringtone_summary">Keep your ringtone with the new outgoing call sounds.</string>
 </resources>

@@ -107,6 +107,8 @@ public class NotificationsSettingsFragment extends XmppPreferenceFragment {
         callIntegration.setVisible(CallIntegration.systemIntegrationAvailable(requireContext()));
         final SwitchPreferenceCompat custom = findPreference(AppSettings.CUSTOM_INCOMING_RINGTONE);
         if (custom != null) {
+            // Refreshing a derived default must not save it as a user choice.
+            custom.setPersistent(false);
             custom.setOnPreferenceChangeListener((preference, value) -> {
                 appSettings().setUseCustomIncomingRingtone(Boolean.TRUE.equals(value));
                 refreshRingtonePreferences();
@@ -124,7 +126,7 @@ public class NotificationsSettingsFragment extends XmppPreferenceFragment {
         final AppSettings settings = appSettings();
         final boolean newSounds = settings.useExperimentalCallSounds();
         final boolean useCustom = settings.useCustomIncomingRingtone(
-                NotificationService.hasCustomIncomingCallRingtone(requireContext()));
+                NotificationService.hasOwnIncomingCallRingtone(requireContext()));
         custom.setChecked(useCustom);
         custom.setVisible(newSounds);
         ringtone.setVisible(!newSounds || useCustom);

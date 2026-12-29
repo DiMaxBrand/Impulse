@@ -639,19 +639,24 @@ public class NotificationService {
         }
     }
 
-    public static boolean hasCustomIncomingCallRingtone(final Context context) {
+    public static boolean hasOwnIncomingCallRingtone(final Context context) {
         final var settings = new AppSettings(context);
         if (settings.isWorkaroundCallsEnabled()
-                && isCustomRingtone(settings.getWorkaroundCallSound())) {
+                && isAudibleRingtone(context, settings.getWorkaroundCallSound())) {
             return true;
         }
         final var channel = getCurrentIncomingCallChannel(context).orNull();
-        return channel == null ? isCustomRingtone(settings.getRingtone())
-                : isCustomRingtone(channel.getSound());
+        final var sound = channel == null ? settings.getRingtone() : channel.getSound();
+        return isAudibleRingtone(context, sound);
     }
 
-    private static boolean isCustomRingtone(final Uri sound) {
-        return sound != null && !Uri.EMPTY.equals(sound) && !RingtoneManager.isDefault(sound);
+    private static boolean isAudibleRingtone(final Context context, final Uri sound) {
+        if (sound == null || Uri.EMPTY.equals(sound)) return false;
+        if (RingtoneManager.isDefault(sound)) {
+            return RingtoneManager.getActualDefaultRingtoneUri(
+                    context, RingtoneManager.TYPE_RINGTONE) != null;
+        }
+        return true;
     }
 
     private AbstractJingleConnection.Id experimentalRingingId;
@@ -667,7 +672,7 @@ public class NotificationService {
         final var appSettings = new AppSettings(mXmppConnectionService);
         final boolean useExperimental = callIntegration.hasExperimentalCallSounds()
                 && !appSettings.useCustomIncomingRingtone(
-                        hasCustomIncomingCallRingtone(mXmppConnectionService))
+                        hasOwnIncomingCallRingtone(mXmppConnectionService))
                 && channel != null
                 && manager.areNotificationsEnabled()
                 && channel.getImportance() >= NotificationManager.IMPORTANCE_DEFAULT

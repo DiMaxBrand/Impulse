@@ -1,5 +1,9 @@
 # Impulse — To-Do
 
+## Incoming ringtone offer
+
+- [ ] Device-test the first-launch preview with a system ringtone, an app-specific Android notification sound, and a HyperOS workaround sound. Check both choices, Back dismissal, rotation, silent channels, and Classic mode; check that playback stops when leaving the app.
+
 ## 1.16 — in progress
 
 - [ ] Unified onboarding: device-test new and existing account setup, CAPTCHA and external registration links, certificate login, backup restore and QR invites; verify avatar publishing/privacy, interruptions and process restart, update-channel transitions and update-now, permissions, and the playful progress indicator. Test Expressive and Liquid Glass appearances before promotion.
