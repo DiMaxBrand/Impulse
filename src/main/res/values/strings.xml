@@ -1970,9 +1970,10 @@
     <string name="call_output_default_title">Default call audio</string>
     <string name="call_output_default_auto">Auto (learn from recent calls)</string>
     <string name="ringtone_offer_title">Try the Impulse ringtone?</string>
-    <string name="ringtone_offer_description">Listen to Impulse’s own ringtone for incoming calls, or keep the one you use now. Outgoing call sounds stay the same.</string>
+    <string name="ringtone_offer_description">Want to tell Impulse calls apart from other calls? Preview the Impulse ringtone, then switch to it or keep yours. Outgoing call sounds stay the same.</string>
     <string name="ringtone_offer_preview">Play preview</string>
     <string name="ringtone_offer_stop">Stop preview</string>
+    <string name="ringtone_offer_preview_muted">Ringtone preview is muted by your phone’s sound settings.</string>
     <string name="ringtone_offer_preview_failed">Couldn’t play the preview. You can try again.</string>
     <string name="ringtone_offer_use_impulse">Use Impulse ringtone</string>
     <string name="ringtone_offer_keep">Keep my ringtone</string>

@@ -2038,9 +2038,10 @@
     <string name="call_output_default_title">Звук звонков по умолчанию</string>
     <string name="call_output_default_auto">Авто (по последним звонкам)</string>
     <string name="ringtone_offer_title">Попробовать мелодию Импульса?</string>
-    <string name="ringtone_offer_description">Послушайте мелодию Импульса для входящих звонков или оставьте свою. Звуки исходящих звонков не изменятся.</string>
+    <string name="ringtone_offer_description">Хотите отличать звонки из Импульса от других? Послушайте мелодию Импульса и выберите её или оставьте свою. Звуки исходящих звонков не изменятся.</string>
     <string name="ringtone_offer_preview">Послушать</string>
     <string name="ringtone_offer_stop">Остановить</string>
+    <string name="ringtone_offer_preview_muted">Предпрослушивание отключено настройками звука телефона.</string>
     <string name="ringtone_offer_preview_failed">Не удалось воспроизвести мелодию. Попробуйте ещё раз.</string>
     <string name="ringtone_offer_use_impulse">Выбрать мелодию Импульса</string>
     <string name="ringtone_offer_keep">Оставить свою мелодию</string>

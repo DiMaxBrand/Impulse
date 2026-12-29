@@ -1,6 +1,7 @@
 package eu.siacs.conversations.ui
 
 import android.app.Dialog
+import android.app.NotificationManager
 import android.content.DialogInterface
 import android.content.Context
 import android.graphics.Color
@@ -55,12 +56,13 @@ class IncomingRingtoneOffer : DialogFragment() {
     private var focus: AudioFocusRequest? = null
     private var audioManager: AudioManager? = null
     private var playing by mutableStateOf(false)
-    private var previewFailed by mutableStateOf(false)
+    private var previewMessage by mutableStateOf<Int?>(null)
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog =
         Dialog(requireContext(), android.R.style.Theme_Translucent_NoTitleBar).apply {
             window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             window?.setDimAmount(0f)
+            setVolumeControlStream(AudioManager.STREAM_RING)
         }
 
     override fun onCreateView(
@@ -104,9 +106,10 @@ class IncomingRingtoneOffer : DialogFragment() {
                         ) {
                             Text(stringResource(if (playing) R.string.ringtone_offer_stop else R.string.ringtone_offer_preview))
                         }
-                        if (previewFailed) {
+                        val message = previewMessage
+                        if (message != null) {
                             Text(
-                                stringResource(R.string.ringtone_offer_preview_failed),
+                                stringResource(message),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
@@ -154,27 +157,36 @@ class IncomingRingtoneOffer : DialogFragment() {
 
     private fun playPreview() {
         if (XmppConnectionService.isCallBusy()) {
-            previewFailed = true
+            previewMessage = R.string.ringtone_offer_preview_failed
             return
         }
-        previewFailed = false
+        previewMessage = null
         val context = requireContext()
+        val manager = context.getSystemService(AudioManager::class.java)
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        // Match the actual Impulse incoming ringtone policy. Do not touch the global sound mode.
+        if (manager.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
+            manager.getStreamVolume(AudioManager.STREAM_RING) == 0 ||
+            notifications.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+        ) {
+            previewMessage = R.string.ringtone_offer_preview_muted
+            return
+        }
         val tone = if (AppSettings(context).useCalmCallRingtone()) {
             R.raw.call_incoming_calm
         } else {
             R.raw.call_incoming_bright
         }
         val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
-        val manager = context.getSystemService(AudioManager::class.java)
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(attributes)
             .setOnAudioFocusChangeListener { change -> if (change < 0) stopPreview() }
             .build()
         if (manager.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            previewFailed = true
+            previewMessage = R.string.ringtone_offer_preview_failed
             return
         }
         audioManager = manager
@@ -186,7 +198,7 @@ class IncomingRingtoneOffer : DialogFragment() {
             sample.setOnErrorListener { current, _, _ ->
                 if (player === current) {
                     stopPreview()
-                    previewFailed = true
+                    previewMessage = R.string.ringtone_offer_preview_failed
                 }
                 true
             }
@@ -194,7 +206,7 @@ class IncomingRingtoneOffer : DialogFragment() {
             playing = true
         } catch (_: RuntimeException) {
             stopPreview()
-            previewFailed = true
+            previewMessage = R.string.ringtone_offer_preview_failed
         }
     }
 
