@@ -57,9 +57,13 @@
         android:key="classic_call_sounds"
         android:summary="@string/classic_call_sounds_summary"
         android:title="@string/classic_call_sounds_title" />
+    <SwitchPreferenceCompat
+        android:key="custom_incoming_ringtone"
+        android:persistent="false"
+        android:summary="@string/custom_incoming_ringtone_summary"
+        android:title="@string/custom_incoming_ringtone_title" />
     <ListPreference
         android:defaultValue="bright"
-        android:dependency="classic_call_sounds"
         android:entries="@array/experimental_call_ringtones"
         android:entryValues="@array/experimental_call_ringtone_values"
         android:key="experimental_call_ringtone"

@@ -57,6 +57,8 @@ public class AppSettings {
     public static final String OMEMO = "omemo";
     public static final String ALLOW_SCREENSHOTS = "allow_screenshots";
     public static final String RINGTONE = "call_ringtone";
+    public static final String CLASSIC_CALL_SOUNDS = "classic_call_sounds";
+    public static final String CUSTOM_INCOMING_RINGTONE = "custom_incoming_ringtone";
     public static final String DISPLAY_ENTER_KEY = "display_enter_key";
     public static final String ENTER_IS_SEND = "enter_is_send";
     public static final String SCROLL_TO_BOTTOM = "scroll_to_bottom";
@@ -150,7 +152,16 @@ public class AppSettings {
     }
 
     public boolean useExperimentalCallSounds() {
-        return !getBooleanPreference("classic_call_sounds", false);
+        return !getBooleanPreference(CLASSIC_CALL_SOUNDS, false);
+    }
+
+    public boolean useCustomIncomingRingtone(final boolean hasCustomRingtone) {
+        return getBooleanPreference(CUSTOM_INCOMING_RINGTONE, hasCustomRingtone);
+    }
+
+    public void setUseCustomIncomingRingtone(final boolean useCustom) {
+        PreferenceManager.getDefaultSharedPreferences(context).edit()
+                .putBoolean(CUSTOM_INCOMING_RINGTONE, useCustom).apply();
     }
 
     public boolean useCalmCallRingtone() {

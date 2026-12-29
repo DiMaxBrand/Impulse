@@ -14,6 +14,7 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.preference.Preference;
+import androidx.preference.SwitchPreferenceCompat;
 import com.google.common.base.Optional;
 import eu.siacs.conversations.AppSettings;
 import eu.siacs.conversations.Config;
@@ -61,6 +62,7 @@ public class NotificationsSettingsFragment extends XmppPreferenceFragment {
                                         requireContext(), uri);
                             }
                         }
+                        refreshRingtonePreferences();
                         Log.i(Config.LOGTAG, "User set ringtone to " + uri);
                     });
 
@@ -103,11 +105,36 @@ public class NotificationsSettingsFragment extends XmppPreferenceFragment {
             fullscreenNotification.setVisible(false);
         }
         callIntegration.setVisible(CallIntegration.systemIntegrationAvailable(requireContext()));
+        final SwitchPreferenceCompat custom = findPreference(AppSettings.CUSTOM_INCOMING_RINGTONE);
+        if (custom != null) {
+            custom.setOnPreferenceChangeListener((preference, value) -> {
+                appSettings().setUseCustomIncomingRingtone(Boolean.TRUE.equals(value));
+                refreshRingtonePreferences();
+                return true;
+            });
+        }
+        refreshRingtonePreferences();
+    }
+
+    private void refreshRingtonePreferences() {
+        final SwitchPreferenceCompat custom = findPreference(AppSettings.CUSTOM_INCOMING_RINGTONE);
+        final Preference ringtone = findPreference(AppSettings.RINGTONE);
+        final Preference impulseRingtone = findPreference("experimental_call_ringtone");
+        if (custom == null || ringtone == null || impulseRingtone == null) return;
+        final AppSettings settings = appSettings();
+        final boolean newSounds = settings.useExperimentalCallSounds();
+        final boolean useCustom = settings.useCustomIncomingRingtone(
+                NotificationService.hasCustomIncomingCallRingtone(requireContext()));
+        custom.setChecked(useCustom);
+        custom.setVisible(newSounds);
+        ringtone.setVisible(!newSounds || useCustom);
+        impulseRingtone.setVisible(newSounds && !useCustom);
     }
 
     @Override
     public void onResume() {
         super.onResume();
+        refreshRingtonePreferences();
         final var fullscreenNotification = findPreference("fullscreen_notification");
         if (fullscreenNotification == null) {
             return;
@@ -141,6 +168,11 @@ public class NotificationsSettingsFragment extends XmppPreferenceFragment {
         super.onSharedPreferenceChanged(key);
         if (key.equals(AppSettings.KEEP_FOREGROUND_SERVICE)) {
             requireService().toggleForegroundService();
+        } else if (key.equals(AppSettings.CLASSIC_CALL_SOUNDS)
+                || key.equals(AppSettings.CUSTOM_INCOMING_RINGTONE)
+                || key.equals(AppSettings.RINGTONE)
+                || key.equals(AppSettings.WORKAROUND_CALL_SOUND)) {
+            refreshRingtonePreferences();
         }
     }
 
@@ -180,7 +212,9 @@ public class NotificationsSettingsFragment extends XmppPreferenceFragment {
             channelRingtone = Optional.absent();
         }
         final Uri uri;
-        if (channelRingtone.isPresent()) {
+        if (appSettings().isWorkaroundCallsEnabled()) {
+            uri = PickRingtone.nullToNone(appSettings().getWorkaroundCallSound());
+        } else if (channelRingtone.isPresent()) {
             uri = channelRingtone.get();
             Log.d(Config.LOGTAG, "ringtone came from channel");
         } else {

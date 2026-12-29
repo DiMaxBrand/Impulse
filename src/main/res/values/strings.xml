@@ -1969,4 +1969,6 @@
     <string name="rtp_state_busy">Busy</string>
     <string name="call_output_default_title">Default call audio</string>
     <string name="call_output_default_auto">Auto (learn from recent calls)</string>
+    <string name="custom_incoming_ringtone_title">Use custom incoming ringtone</string>
+    <string name="custom_incoming_ringtone_summary">Keep your ringtone with the new outgoing call sounds.</string>
 </resources>

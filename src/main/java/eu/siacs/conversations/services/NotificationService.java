@@ -639,6 +639,21 @@ public class NotificationService {
         }
     }
 
+    public static boolean hasCustomIncomingCallRingtone(final Context context) {
+        final var settings = new AppSettings(context);
+        if (settings.isWorkaroundCallsEnabled()
+                && isCustomRingtone(settings.getWorkaroundCallSound())) {
+            return true;
+        }
+        final var channel = getCurrentIncomingCallChannel(context).orNull();
+        return channel == null ? isCustomRingtone(settings.getRingtone())
+                : isCustomRingtone(channel.getSound());
+    }
+
+    private static boolean isCustomRingtone(final Uri sound) {
+        return sound != null && !Uri.EMPTY.equals(sound) && !RingtoneManager.isDefault(sound);
+    }
+
     private AbstractJingleConnection.Id experimentalRingingId;
     private CallIntegration experimentalRingingCall;
     private String experimentalRingingChannel;
@@ -649,7 +664,10 @@ public class NotificationService {
         XmppConnectionService.markRinging();
         final var channel = getCurrentIncomingCallChannel(mXmppConnectionService).orNull();
         final var manager = mXmppConnectionService.getSystemService(NotificationManager.class);
+        final var appSettings = new AppSettings(mXmppConnectionService);
         final boolean useExperimental = callIntegration.hasExperimentalCallSounds()
+                && !appSettings.useCustomIncomingRingtone(
+                        hasCustomIncomingCallRingtone(mXmppConnectionService))
                 && channel != null
                 && manager.areNotificationsEnabled()
                 && channel.getImportance() >= NotificationManager.IMPORTANCE_DEFAULT

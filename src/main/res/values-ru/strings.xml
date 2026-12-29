@@ -2037,4 +2037,6 @@
     <string name="rtp_state_busy">Абонент занят</string>
     <string name="call_output_default_title">Звук звонков по умолчанию</string>
     <string name="call_output_default_auto">Авто (по последним звонкам)</string>
+    <string name="custom_incoming_ringtone_title">Своя мелодия входящего звонка</string>
+    <string name="custom_incoming_ringtone_summary">Сохраните свою мелодию и новые звуки исходящих звонков.</string>
 </resources>
