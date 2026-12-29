@@ -2026,7 +2026,8 @@
     <string name="round_video_error">Не удалось записать видео</string>
     <string name="round_video_play">Воспроизвести</string>
     <string name="experimental_call_sounds_title">Экспериментальные звуки звонков</string>
-    <string name="experimental_call_sounds_summary">Адаптивные звуки звонков с плавными переходами. Экспериментальная функция.</string>
+    <string name="classic_call_sounds_title">Классические звуки звонков</string>
+    <string name="classic_call_sounds_summary">Вернуть прежнюю мелодию и звуки звонков.</string>
     <string name="experimental_call_ringtone_title">Мелодия входящего звонка</string>
     <string name="experimental_call_ringtone_bright">Яркая</string>
     <string name="experimental_call_ringtone_calm">Спокойная</string>

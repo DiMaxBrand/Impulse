@@ -150,7 +150,7 @@ public class AppSettings {
     }
 
     public boolean useExperimentalCallSounds() {
-        return getBooleanPreference("experimental_call_sounds", false);
+        return !getBooleanPreference("classic_call_sounds", false);
     }
 
     public boolean useCalmCallRingtone() {
