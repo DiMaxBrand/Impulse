@@ -151,6 +151,21 @@ public class ConversationsActivity extends QrCodeProcessingActivity
         for (@IdRes int id : FRAGMENT_ID_NOTIFICATION_ORDER) {
             refreshFragment(id);
         }
+        refreshOverviewBehindChat();
+    }
+
+    private void refreshOverviewBehindChat() {
+        final var manager = getSupportFragmentManager();
+        if (!(manager.findFragmentById(R.id.main_fragment) instanceof ConversationComposeFragment)) {
+            return;
+        }
+        for (final Fragment fragment : manager.getFragments()) {
+            if (fragment.getId() == R.id.main_fragment
+                    && fragment instanceof ConversationsOverviewFragment overview) {
+                overview.refresh();
+                return;
+            }
+        }
     }
 
     @Override
@@ -212,7 +227,8 @@ public class ConversationsActivity extends QrCodeProcessingActivity
             return;
         }
         final Fragment fragment = getSupportFragmentManager().findFragmentById(R.id.main_fragment);
-        if (fragment instanceof ConversationsOverviewFragment) {
+        if (fragment instanceof ConversationsOverviewFragment overview) {
+            overview.refresh();
             if (ExceptionHelper.checkForCrash(this)) {
                 return;
             }
@@ -376,6 +392,11 @@ public class ConversationsActivity extends QrCodeProcessingActivity
         if (conversation == null) {
             Log.d(Config.LOGTAG, "unable to view conversation with uuid:" + uuid);
             return false;
+        }
+        if (binding.secondaryFragment == null) {
+            executePendingTransactions(getSupportFragmentManager());
+            final var main = getSupportFragmentManager().findFragmentById(R.id.main_fragment);
+            if (main instanceof ConversationsOverviewFragment overview) overview.refresh();
         }
         openConversation(conversation, intent.getExtras());
         return true;
