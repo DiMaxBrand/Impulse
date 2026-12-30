@@ -9,6 +9,7 @@ import android.app.NotificationChannelGroup;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -215,6 +216,7 @@ public class NotificationService {
         notificationManager.createNotificationChannel(exportChannel);
 
         createInitialIncomingCallChannelIfNecessary(c);
+        syncIncomingCallRingtone(c);
 
         final NotificationChannel ongoingCallsChannel =
                 new NotificationChannel(
@@ -356,17 +358,35 @@ public class NotificationService {
 
     @RequiresApi(api = Build.VERSION_CODES.O)
     public static void recreateIncomingCallChannel(final Context context, final Uri ringtone) {
-        final var currentIteration = getCurrentIncomingCallChannelIteration(context);
-        final int nextIteration;
-        if (currentIteration.isPresent()) {
-            final var notificationManager = context.getSystemService(NotificationManager.class);
-            notificationManager.deleteNotificationChannel(
-                    INCOMING_CALLS_NOTIFICATION_CHANNEL_PREFIX + currentIteration.get());
-            nextIteration = currentIteration.get() + 1;
-        } else {
-            nextIteration = 0;
+        replaceIncomingCallChannel(context, ringtone);
+        PreferenceManager.getDefaultSharedPreferences(context).edit()
+                .remove(IMPULSE_CALL_CHANNEL_SOUND).remove(PREVIOUS_CALL_CHANNEL_SOUND).apply();
+    }
+
+    private static void replaceIncomingCallChannel(final Context context, final Uri sound) {
+        final var manager = context.getSystemService(NotificationManager.class);
+        final var previous = getCurrentIncomingCallChannel(context).orNull();
+        final int iteration = getCurrentIncomingCallChannelIteration(context).or(-1) + 1;
+        if (previous == null) {
+            createIncomingCallChannel(context, sound, iteration);
+            return;
         }
-        createIncomingCallChannel(context, ringtone, nextIteration);
+        final var replacement = new NotificationChannel(
+                INCOMING_CALLS_NOTIFICATION_CHANNEL_PREFIX + iteration,
+                previous.getName(), previous.getImportance());
+        replacement.setGroup(previous.getGroup());
+        replacement.setSound(sound, new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+        replacement.setShowBadge(previous.canShowBadge());
+        replacement.setLightColor(previous.getLightColor());
+        replacement.enableLights(previous.shouldShowLights());
+        replacement.setLockscreenVisibility(previous.getLockscreenVisibility());
+        replacement.setVibrationPattern(previous.getVibrationPattern());
+        replacement.enableVibration(previous.shouldVibrate());
+        replacement.setBypassDnd(previous.canBypassDnd());
+        manager.createNotificationChannel(replacement);
+        manager.deleteNotificationChannel(previous.getId());
     }
 
     @RequiresApi(api = Build.VERSION_CODES.O)
@@ -646,7 +666,10 @@ public class NotificationService {
             return true;
         }
         final var channel = getCurrentIncomingCallChannel(context).orNull();
-        final var sound = channel == null ? settings.getRingtone() : channel.getSound();
+        final var prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        final var sound = prefs.contains(IMPULSE_CALL_CHANNEL_SOUND)
+                ? savedCallChannelSound(context)
+                : channel == null ? settings.getRingtone() : channel.getSound();
         return isAudibleRingtone(context, sound);
     }
 
@@ -659,82 +682,82 @@ public class NotificationService {
         return true;
     }
 
-    private AbstractJingleConnection.Id experimentalRingingId;
-    private CallIntegration experimentalRingingCall;
-    private String experimentalRingingChannel;
+    private static final String IMPULSE_CALL_CHANNEL_SOUND = "impulse_call_channel_sound";
+    private static final String PREVIOUS_CALL_CHANNEL_SOUND = "previous_call_channel_sound";
+
+    private static Uri savedCallChannelSound(final Context context) {
+        final var prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        final var saved = prefs.getString(PREVIOUS_CALL_CHANNEL_SOUND, "");
+        return saved.isEmpty() ? null : Uri.parse(saved);
+    }
+
+    private static Uri impulseCallRingtone(final Context context, final AppSettings settings) {
+        final int sound = settings.useCalmCallRingtone()
+                ? R.raw.call_incoming_calm : R.raw.call_incoming_bright;
+        return new Uri.Builder().scheme(ContentResolver.SCHEME_ANDROID_RESOURCE)
+                .authority(context.getPackageName()).appendPath("raw")
+                .appendPath(context.getResources().getResourceEntryName(sound)).build();
+    }
+
+    public static synchronized void syncIncomingCallRingtone(final Context context) {
+        final var settings = new AppSettings(context);
+        final var manager = context.getSystemService(NotificationManager.class);
+        final var prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        final var oldSelection = prefs.getString(IMPULSE_CALL_CHANNEL_SOUND, null);
+        final boolean impulse = settings.useExperimentalCallSounds()
+                && !settings.useCustomIncomingRingtone(hasOwnIncomingCallRingtone(context));
+        final var selection = impulse
+                ? impulseCallRingtone(context, settings).toString() + "|" + settings.isWorkaroundCallsEnabled()
+                : null;
+        if (!Objects.equals(oldSelection, selection)) {
+            final var previous = getCurrentIncomingCallChannel(context).orNull();
+            final var editor = prefs.edit();
+            if (impulse) {
+                if (oldSelection == null) {
+                    final Uri original = previous == null ? settings.getRingtone() : previous.getSound();
+                    editor.putString(PREVIOUS_CALL_CHANNEL_SOUND, original == null ? "" : original.toString());
+                }
+                replaceIncomingCallChannel(context, settings.isWorkaroundCallsEnabled()
+                        ? null : impulseCallRingtone(context, settings));
+                editor.putString(IMPULSE_CALL_CHANNEL_SOUND, selection);
+            } else {
+                replaceIncomingCallChannel(context, savedCallChannelSound(context));
+                editor.remove(IMPULSE_CALL_CHANNEL_SOUND).remove(PREVIOUS_CALL_CHANNEL_SOUND);
+            }
+            editor.apply();
+        }
+        for (final var channel : manager.getNotificationChannels()) {
+            if (channel.getId().startsWith("experimental-call-")) {
+                manager.deleteNotificationChannel(channel.getId());
+            }
+        }
+    }
 
     public synchronized void startRinging(
-            final AbstractJingleConnection.Id id, final Set<Media> media,
-            final CallIntegration callIntegration) {
-        XmppConnectionService.markRinging();
-        final var channel = getCurrentIncomingCallChannel(mXmppConnectionService).orNull();
-        final var manager = mXmppConnectionService.getSystemService(NotificationManager.class);
-        final var appSettings = new AppSettings(mXmppConnectionService);
-        final boolean useExperimental = callIntegration.hasExperimentalCallSounds()
-                && !appSettings.useCustomIncomingRingtone(
-                        hasOwnIncomingCallRingtone(mXmppConnectionService))
-                && channel != null
-                && manager.areNotificationsEnabled()
-                && channel.getImportance() >= NotificationManager.IMPORTANCE_DEFAULT
-                && (channel.getSound() != null || (needsRingtoneWorkaround()
-                        && new AppSettings(mXmppConnectionService).getWorkaroundCallSound() != null));
-        if (useExperimental) {
-            stopRingtoneWorkaround();
-            final String channelId = "experimental-call-" + channel.getId() + "-"
-                    + Integer.toUnsignedString(Arrays.hashCode(channel.getVibrationPattern()))
-                    + "-" + channel.shouldVibrate() + "-" + channel.getImportance();
-            final NotificationChannel quiet = new NotificationChannel(
-                    channelId,
-                    mXmppConnectionService.getString(R.string.experimental_call_sounds_title),
-                    channel.getImportance());
-            quiet.setGroup(channel.getGroup());
-            quiet.setSound(null, null);
-            quiet.setShowBadge(channel.canShowBadge());
-            quiet.enableLights(channel.shouldShowLights());
-            quiet.setLightColor(channel.getLightColor());
-            quiet.setLockscreenVisibility(channel.getLockscreenVisibility());
-            if (channel.shouldVibrate()) {
-                quiet.setVibrationPattern(channel.getVibrationPattern());
-                quiet.enableVibration(true);
-            }
-            manager.createNotificationChannel(quiet);
-            final var effective = manager.getNotificationChannel(channelId);
-            if (effective == null) {
-                postNormalRinging(id, media);
-            } else {
-                experimentalRingingId = id;
-                experimentalRingingCall = callIntegration;
-                experimentalRingingChannel = channelId;
-                showIncomingCallNotification(id, media, false);
-                // Android channel overrides still take effect. Only mix our ringtone when the
-                // notification is permitted and its channel supplies no competing sound.
-                if (effective.getSound() == null
-                        && effective.getImportance() >= NotificationManager.IMPORTANCE_DEFAULT
-                        && !callIntegration.startExperimentalRinging(() -> restoreNormalRinging(id, media))) {
-                    restoreNormalRinging(id, media);
-                }
-            }
-        } else {
-            postNormalRinging(id, media);
-        }
-        notifyMissingCallPermissionsIfNeeded();
-    }
-
-    private synchronized void restoreNormalRinging(
             final AbstractJingleConnection.Id id, final Set<Media> media) {
-        if (!id.equals(experimentalRingingId)) return;
-        cancel(INCOMING_CALL_NOTIFICATION_ID);
-        postNormalRinging(id, media);
-    }
-
-    private void postNormalRinging(final AbstractJingleConnection.Id id, final Set<Media> media) {
-        experimentalRingingId = null;
-        experimentalRingingCall = null;
-        experimentalRingingChannel = null;
+        XmppConnectionService.markRinging();
+        syncIncomingCallRingtone(mXmppConnectionService);
         showIncomingCallNotification(id, media, false);
         if (needsRingtoneWorkaround()) {
-            startRingtoneWorkaround(new AppSettings(mXmppConnectionService).getWorkaroundCallSound());
+            final var context = mXmppConnectionService;
+            final var settings = new AppSettings(context);
+            final var prefs = PreferenceManager.getDefaultSharedPreferences(context);
+            if (prefs.contains(IMPULSE_CALL_CHANNEL_SOUND)) {
+                final var manager = context.getSystemService(NotificationManager.class);
+                final var audio = context.getSystemService(AudioManager.class);
+                final var channel = getCurrentIncomingCallChannel(context).orNull();
+                if (channel != null && channel.getSound() == null && manager.areNotificationsEnabled()
+                        && channel.getImportance() >= NotificationManager.IMPORTANCE_DEFAULT
+                        && audio.getRingerMode() == AudioManager.RINGER_MODE_NORMAL
+                        && audio.getStreamVolume(AudioManager.STREAM_RING) > 0
+                        && manager.getCurrentInterruptionFilter() == NotificationManager.INTERRUPTION_FILTER_ALL) {
+                    startRingtoneWorkaround(impulseCallRingtone(context, settings));
+                }
+            } else {
+                startRingtoneWorkaround(settings.getWorkaroundCallSound());
+            }
         }
+        notifyMissingCallPermissionsIfNeeded();
     }
 
     private static final int MISSING_CALL_PERMISSIONS_NOTIFICATION_ID = 90017;
@@ -798,9 +821,7 @@ public class NotificationService {
         } else {
             channelIteration = 0;
         }
-        final var experimental = id.equals(experimentalRingingId);
-        final var channelId = experimental ? experimentalRingingChannel
-                : INCOMING_CALLS_NOTIFICATION_CHANNEL_PREFIX + channelIteration;
+        final var channelId = INCOMING_CALLS_NOTIFICATION_CHANNEL_PREFIX + channelIteration;
         Log.d(
                 Config.LOGTAG,
                 "showing incoming call notification on channel "
@@ -830,7 +851,7 @@ public class NotificationService {
         if (!onlyAlertOnce) {
             final var appSettings = new AppSettings(mXmppConnectionService);
             final var ringtone = appSettings.getRingtone();
-            if (ringtone != null && !experimental) {
+            if (ringtone != null) {
                 builder.setSound(ringtone, AudioManager.STREAM_RING);
             }
             builder.setVibrate(CALL_PATTERN);
@@ -945,9 +966,6 @@ public class NotificationService {
     }
 
     public synchronized void cancelIncomingCallNotification() {
-        experimentalRingingId = null;
-        experimentalRingingCall = null;
-        experimentalRingingChannel = null;
         cancel(INCOMING_CALL_NOTIFICATION_ID);
         // The ringtone workaround plays via a manually-started, manually-looped MediaPlayer,
         // entirely independent of the notification channel's own sound -- cancelling the
@@ -958,7 +976,6 @@ public class NotificationService {
     }
 
     public synchronized boolean stopSoundAndVibration() {
-        if (experimentalRingingCall != null) experimentalRingingCall.silenceExperimentalRinging();
         final var jingleRtpConnection = mXmppConnectionService.getOngoingRtpConnection();
         if (jingleRtpConnection == null) {
             return false;

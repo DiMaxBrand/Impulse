@@ -156,6 +156,7 @@ class IncomingRingtoneOffer : DialogFragment() {
             .putBoolean(PREF_OFFER_SEEN, true)
         if (useOwn != null) editor.putBoolean(AppSettings.CUSTOM_INCOMING_RINGTONE, useOwn)
         editor.apply()
+        if (useOwn != null) NotificationService.syncIncomingCallRingtone(context)
     }
 
     private fun playPreview() {

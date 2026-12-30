@@ -98,9 +98,7 @@ public class CallIntegration extends Connection {
 
     private Callback callback = null;
     private final ExperimentalCallSounds experimentalSounds;
-    private final CallSoundCue incomingCue;
     private volatile boolean experimentalFailed;
-    private volatile Runnable incomingSoundFallback;
     private volatile boolean endingSoundRequested;
 
     public void callSound(final CallSoundCue cue) {
@@ -150,20 +148,6 @@ public class CallIntegration extends Connection {
         }
     }
 
-    boolean hasExperimentalCallSounds() {
-        return experimentalSounds != null && !experimentalFailed;
-    }
-
-    boolean startExperimentalRinging(final Runnable fallback) {
-        if (experimentalSounds == null || experimentalFailed) return false;
-        incomingSoundFallback = fallback;
-        return experimentalSounds.play(incomingCue);
-    }
-
-    void silenceExperimentalRinging() {
-        if (experimentalSounds != null) experimentalSounds.silence();
-    }
-
     private boolean endExperimentalSound() {
         if (experimentalSounds == null || experimentalFailed) return false;
         endingSoundRequested = true;
@@ -177,9 +161,7 @@ public class CallIntegration extends Connection {
         experimentalFailed = true;
         if (endingSoundRequested || getState() == STATE_DISCONNECTED) return;
         setRingbackRequested(true);
-        if (getState() == STATE_RINGING && incomingSoundFallback != null) {
-            incomingSoundFallback.run();
-        } else if (getState() == STATE_DIALING && notSelfManaged(context)) {
+        if (getState() == STATE_DIALING && notSelfManaged(context)) {
             requireAppRtcAudioManager().startRingBack();
         } else if (getState() == STATE_ACTIVE) {
             startTone(DEFAULT_TONE_VOLUME, ToneGenerator.TONE_CDMA_ANSWER, 100);
@@ -203,7 +185,6 @@ public class CallIntegration extends Connection {
         final var settings = new AppSettings(this.context);
         experimentalSounds = settings.useExperimentalCallSounds()
                 ? new ExperimentalCallSounds(this.context, this::onExperimentalSoundFailure) : null;
-        incomingCue = settings.useCalmCallRingtone() ? CallSoundCue.CALM : CallSoundCue.BRIGHT;
         if (this.appRTCAudioManager != null && experimentalSounds != null) {
             this.appRTCAudioManager.setCallSoundFocusListener(experimentalSounds::onCallFocusChanged);
         }
@@ -786,7 +767,6 @@ public class CallIntegration extends Connection {
     }
 
     private void destroyCallIntegration() {
-        incomingSoundFallback = null;
         if (experimentalSounds != null && !endingSoundRequested) experimentalSounds.close();
         if (transactionalIntegration != null) {
             transactionalIntegration.onStateChanged(STATE_DISCONNECTED);

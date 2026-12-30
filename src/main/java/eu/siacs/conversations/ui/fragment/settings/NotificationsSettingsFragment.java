@@ -112,7 +112,22 @@ public class NotificationsSettingsFragment extends XmppPreferenceFragment {
             custom.setPersistent(false);
             custom.setOnPreferenceChangeListener((preference, value) -> {
                 appSettings().setUseCustomIncomingRingtone(Boolean.TRUE.equals(value));
+                NotificationService.syncIncomingCallRingtone(requireContext());
                 refreshRingtonePreferences();
+                return true;
+            });
+        }
+        for (final String key : new String[] {"experimental_call_ringtone", "classic_call_sounds"}) {
+            final Preference choice = findPreference(key);
+            if (choice != null) choice.setOnPreferenceChangeListener((preference, value) -> {
+                // Preference persists after this callback returns.
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    final var context = getContext();
+                    if (context != null) {
+                        NotificationService.syncIncomingCallRingtone(context);
+                        refreshRingtonePreferences();
+                    }
+                });
                 return true;
             });
         }

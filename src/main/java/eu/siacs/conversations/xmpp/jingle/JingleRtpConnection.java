@@ -1717,7 +1717,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
         if (CallIntegration.selfManaged(xmppConnectionService)) {
             return;
         }
-        xmppConnectionService.getNotificationService().startRinging(id, getMedia(), callIntegration);
+        xmppConnectionService.getNotificationService().startRinging(id, getMedia());
     }
 
     private synchronized void ringingTimeout() {
@@ -2808,7 +2808,7 @@ public class JingleRtpConnection extends AbstractJingleConnection
             return;
         }
         // TODO apparently this can be called too early as well?
-        xmppConnectionService.getNotificationService().startRinging(id, getMedia(), callIntegration);
+        xmppConnectionService.getNotificationService().startRinging(id, getMedia());
     }
 
     @Override
