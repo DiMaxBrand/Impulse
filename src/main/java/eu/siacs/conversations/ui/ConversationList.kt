@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -269,12 +270,20 @@ internal object ChatNavigationMotion {
 class ConversationListState {
     internal val list: SnapshotStateList<Conversation> = mutableStateListOf()
     internal val revision = mutableIntStateOf(0)
+    internal var ready by mutableStateOf(false)
     val isConnecting: MutableState<Boolean> = mutableStateOf(false)
 
-    fun update(source: List<Conversation>) {
-        list.clear()
-        list.addAll(source)
-        revision.intValue++
+    fun update(source: List<Conversation>, initialized: Boolean = true) {
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+            if (initialized || source.isNotEmpty()) {
+                if (list.toList() != source) {
+                    list.clear()
+                    list.addAll(source)
+                }
+            }
+            ready = initialized
+            revision.intValue++
+        }
     }
 
     fun remove(conversation: Conversation) { list.remove(conversation) }
@@ -416,7 +425,9 @@ object ConversationListHelper {
                             var bannerPx by remember { mutableIntStateOf(0) }
                             val bannerDp = with(LocalDensity.current) { bannerPx.toDp() }
                             Box(Modifier.weight(1f).fillMaxWidth()) {
-                                ConversationList(
+                                if (demoSession == null && state.list.isEmpty() && !state.ready) {
+                                    CircularProgressIndicator(Modifier.align(Alignment.Center))
+                                } else ConversationList(
                                     conversations = demoSession?.chats ?: state.list,
                                     revision = state.revision.intValue,
                                     onConversationClick = { if (demoSession != null) demoChat = it as? DemoConversation else onConversationClick.onClick(it) },
@@ -501,11 +512,11 @@ fun ConversationList(
     }
     // Somebody's birthday goes above everything, pinned chats included, and keeps its usual order
     // among the other birthdays. The rest keep their order.
-    val (celebrating, others) = remember(conversations, revision, today) {
+    val ordered = remember(conversations, revision, today) {
         val store = BirthdayStore(context)
-        conversations.partition { birthdayToday(store, it, today) }
+        val (celebrating, others) = conversations.partition { birthdayToday(store, it, today) }
+        celebrating + others
     }
-    val ordered = celebrating + others
     val onlyNews = ordered.all {
         it.getMode() == Conversational.MODE_MULTI &&
             it.getAddress().asBareJid() == eu.siacs.conversations.Config.NEWS_CHANNEL.asBareJid()
@@ -571,16 +582,14 @@ fun ConversationList(
     ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().graphicsLayer {
-                // Keep the list visible at the start of the expanding-card transition, then fade
-                // it in step with the card. The chat history itself stays at full opacity behind
-                // the expanding clip; only the source list is dimmed away.
-                val progress = if (navigationTicket?.direction == ChatNavigationMotion.Direction.OPENING) {
-                    ChatNavigationMotion.openingProgress.coerceIn(0f, 1f)
-                } else 0f
-                val eased = progress * progress * (3f - 2f * progress)
-                alpha = 1f - eased
-            },
+            modifier = Modifier.fillMaxSize().then(
+                if (navigationTicket?.direction == ChatNavigationMotion.Direction.OPENING) {
+                    Modifier.graphicsLayer {
+                        val progress = ChatNavigationMotion.openingProgress.coerceIn(0f, 1f)
+                        alpha = 1f - progress * progress * (3f - 2f * progress)
+                    }
+                } else Modifier,
+            ),
             contentPadding = contentPadding,
         ) {
             itemsIndexed(
@@ -654,6 +663,7 @@ fun ConversationList(
                 rootSize = rootSize,
                 drawCard = navigationTicket.direction == ChatNavigationMotion.Direction.RETURNING,
                 progressOverride = 1f - ChatNavigationMotion.returnProgress,
+                revision = revision,
             )
         }
     }
@@ -681,6 +691,7 @@ internal fun ChatNavigationOverlay(
     rootSize: IntSize,
     drawCard: Boolean = true,
     progressOverride: Float? = null,
+    revision: Int = 0,
 ) {
     val density = LocalDensity.current
     val progress = remember(ticket, source, rootSize) {
@@ -755,7 +766,7 @@ internal fun ChatNavigationOverlay(
     val availability = remember(conversation) {
         if (isGroup) null else runCatching { conversation.getContact().getShownStatus() }.getOrNull()
     }
-    val hasOngoingCall = remember(conversation) {
+    val hasOngoingCall = remember(conversation, revision) {
         if (isGroup) false else runCatching {
             conversation.getAccount().xmppConnection.getManager(JingleManager::class.java)
                 .getOngoingRtpConnection(conversation.getContact()).isPresent

@@ -81,7 +81,7 @@ class ConversationsOverviewFragment : XmppFragment() {
 
     private val conversations: MutableList<Conversation> = mutableListOf()
     private var binding: FragmentConversationsOverviewBinding? = null
-    private lateinit var composeState: ConversationListState
+    private val composeState = ConversationListState()
 
     private val searchHost = SearchHostState()
 
@@ -206,7 +206,6 @@ class ConversationsOverviewFragment : XmppFragment() {
 
         binding.fab.setOnClickListener { activity?.let { StartConversationActivity.launch(it) } }
 
-        composeState = ConversationListState()
         ConversationListHelper.setup(
             binding.list,
             composeState,
@@ -299,15 +298,15 @@ class ConversationsOverviewFragment : XmppFragment() {
 
     override fun refresh() {
         val binding = binding
-        if (binding == null || !::composeState.isInitialized) {
-            Log.d(Config.LOGTAG, "ConversationsOverviewFragment.refresh() skipped because view binding or compose state was null")
+        if (binding == null) {
+            Log.d(Config.LOGTAG, "ConversationsOverviewFragment.refresh() skipped because view binding was null")
             return
         }
         updateSearchMenu()
-        val service = requireXmppActivity().xmppConnectionService
+        val service = requireXmppActivity().xmppConnectionService ?: return
         service.populateWithOrderedConversations(conversations)
         composeState.isConnecting.value = service.accounts.any { it.status == Account.State.CONNECTING }
-        composeState.update(conversations)
+        composeState.update(conversations, service.areMessagesInitialized())
     }
 
     companion object {

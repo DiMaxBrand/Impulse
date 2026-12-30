@@ -28,8 +28,8 @@ spotless {
 }
 
 // ---- Release version — edit here ----
-val baseVersionCode = 43016
-val appVersion = "1.17.0-beta.11+2.20.0"
+val baseVersionCode = 43017
+val appVersion = "1.17.0-beta.12+2.20.0"
 
 base {
     archivesName.set("Impulse")

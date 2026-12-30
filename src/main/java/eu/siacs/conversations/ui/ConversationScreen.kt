@@ -1462,6 +1462,7 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
             rootSize = screenRootSize,
             drawCard = false,
             progressOverride = revealProgress,
+            revision = state.revision.intValue,
         )
     }
     }

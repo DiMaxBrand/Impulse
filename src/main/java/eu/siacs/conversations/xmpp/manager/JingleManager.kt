@@ -214,6 +214,7 @@ class JingleManager(
                 if (proposal != null) {
                     setTerminalSessionState(proposal, RtpEndUserState.DECLINED_OR_BUSY)
                     rtpSessionProposals.remove(proposal)
+                    this.service.updateConversationUi()
                     proposal.callIntegration.busy()
                     writeLogMissedOutgoing(
                         proposal.with, proposal.sessionId, serverMsgId, timestamp
@@ -586,7 +587,7 @@ class JingleManager(
             if (entry.value is JingleRtpConnection) {
                 val jingleRtpConnection = entry.value as JingleRtpConnection
                 val id: AbstractJingleConnection.Id = entry.key
-                if (id.account === contact.getAccount()
+                if (!jingleRtpConnection.isTerminated && id.account === contact.getAccount()
                     && id.with.asBareJid() == contact.getAddress().asBareJid()
                 ) {
                     return Optional.of(jingleRtpConnection)
@@ -673,6 +674,7 @@ class JingleManager(
             "${account.jid.asBareJid()}: retracting rtp session proposal with ${rtpSessionProposal.with}"
         )
         this.rtpSessionProposals.remove(rtpSessionProposal)
+        this.service.updateConversationUi()
         rtpSessionProposal.callIntegration.retracted()
         if (refresh) {
             this.service.notifyJingleRtpConnectionUpdate(
@@ -798,6 +800,7 @@ class JingleManager(
         setTerminalSessionState(proposal, endUserState)
 
         rtpSessionProposals.remove(proposal)
+        this.service.updateConversationUi()
         proposal.callIntegration.error()
         writeLogMissedOutgoing(proposal.with, proposal.sessionId, null, System.currentTimeMillis())
         this.service.notifyJingleRtpConnectionUpdate(
@@ -946,6 +949,7 @@ class JingleManager(
                 Log.d(Config.LOGTAG, "removing session proposal after failure")
                 setTerminalSessionState(sessionProposal, endUserState)
                 this.rtpSessionProposals.remove(sessionProposal)
+                this.service.updateConversationUi()
                 sessionProposal.callIntegration.error()
                 this.service.notifyJingleRtpConnectionUpdate(
                     account,
