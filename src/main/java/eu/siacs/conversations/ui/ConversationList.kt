@@ -512,10 +512,10 @@ fun ConversationList(
     }
     // Somebody's birthday goes above everything, pinned chats included, and keeps its usual order
     // among the other birthdays. The rest keep their order.
-    val ordered = remember(conversations, revision, today) {
+    val (ordered, celebrating) = remember(conversations, revision, today) {
         val store = BirthdayStore(context)
         val (celebrating, others) = conversations.partition { birthdayToday(store, it, today) }
-        celebrating + others
+        (celebrating + others) to celebrating
     }
     val onlyNews = ordered.all {
         it.getMode() == Conversational.MODE_MULTI &&
