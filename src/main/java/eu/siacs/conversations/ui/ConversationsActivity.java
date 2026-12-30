@@ -162,7 +162,7 @@ public class ConversationsActivity extends QrCodeProcessingActivity
         for (final Fragment fragment : manager.getFragments()) {
             if (fragment.getId() == R.id.main_fragment
                     && fragment instanceof ConversationsOverviewFragment overview) {
-                overview.refresh();
+                overview.refreshList();
                 return;
             }
         }
@@ -396,7 +396,9 @@ public class ConversationsActivity extends QrCodeProcessingActivity
         if (binding.secondaryFragment == null) {
             executePendingTransactions(getSupportFragmentManager());
             final var main = getSupportFragmentManager().findFragmentById(R.id.main_fragment);
-            if (main instanceof ConversationsOverviewFragment overview) overview.refresh();
+            if (main instanceof ConversationsOverviewFragment overview) {
+                overview.refreshList();
+            }
         }
         openConversation(conversation, intent.getExtras());
         return true;

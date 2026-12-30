@@ -297,12 +297,16 @@ class ConversationsOverviewFragment : XmppFragment() {
     }
 
     override fun refresh() {
+        refreshList()
+        if (binding != null) updateSearchMenu()
+    }
+
+    fun refreshList() {
         val binding = binding
         if (binding == null) {
             Log.d(Config.LOGTAG, "ConversationsOverviewFragment.refresh() skipped because view binding was null")
             return
         }
-        updateSearchMenu()
         val service = requireXmppActivity().xmppConnectionService ?: return
         service.populateWithOrderedConversations(conversations)
         composeState.isConnecting.value = service.accounts.any { it.status == Account.State.CONNECTING }
