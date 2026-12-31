@@ -2067,7 +2067,6 @@
     <string name="about_read_license">Читать GNU GPL</string>
     <string name="about_version">Версия %1$s</string>
     <string name="about_easter_egg_title">Вы нашли пульс.</string>
-    <string name="about_easter_egg">Кстати, пока это ничего не делает)</string>
     <string name="about_pulse_instructions">Нажимайте на светящуюся точку, пока есть время.</string>
     <string name="about_pulse_lit_dot">Светящаяся точка %1$d</string>
     <string name="about_pulse_dot">Точка %1$d</string>
@@ -2075,4 +2074,5 @@
     <string name="about_pulse_score">Счёт %1$d</string>
     <string name="about_pulse_play">Играть</string>
     <string name="about_pulse_again">Играть снова</string>
+    <string name="video_seek">Позиция воспроизведения</string>
 </resources>

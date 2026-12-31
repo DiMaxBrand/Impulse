@@ -30,6 +30,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -48,6 +49,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,6 +62,8 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +84,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -569,9 +580,8 @@ private fun MediaViewerScreen(
     // View-status: report "viewing" once an incoming image's page has actually been current for
     // MIN_IMAGE_DWELL_MS (not the instant it becomes current) and "viewed" when it stops being
     // current after that — debounced so a fast swipe-through never reports anything at all,
-    // rather than flashing gray-then-green for a photo nobody actually looked at. Video isn't
-    // wired up here — it plays in an external app, so it needs the duration+timer heuristic
-    // described in ViewStatusManager's own doc, not this.
+    // rather than flashing gray-then-green for a photo nobody actually looked at.
+    // Video viewing receipts come from the playback callbacks below.
     DisposableEffect(currentMessage.getUuid()) {
         val message = currentMessage
         val reportable = message.type == Message.TYPE_IMAGE && message.status == Message.STATUS_RECEIVED
@@ -639,22 +649,92 @@ private fun MediaViewerScreen(
         )
     }
 
+    val videoUuid = currentMessage.getUuid()
+    val videoFile = remember(currentMessage, localVideo) {
+        if (localVideo == true) runCatching { service.fileBackend.getFile(currentMessage) }.getOrNull()
+        else null
+    }
+    var viewerPlaying by remember(videoUuid) { mutableStateOf(false) }
+    var viewerOpened by remember(videoUuid) { mutableStateOf(false) }
+    var viewerFinished by remember(videoUuid) { mutableStateOf(false) }
+    var playbackReported by remember(videoUuid) { mutableStateOf(false) }
+    var viewerSeek by remember(videoUuid) { mutableStateOf<RoundVideoSeek?>(null) }
+    fun pauseViewerReceipt() {
+        if (playbackReported) {
+            playbackReported = false
+            ViewStatusManager.reportVideo(service, currentMessage, ViewStatusManager.WIRE_PAUSED)
+        }
+    }
+    DisposableEffect(videoUuid) {
+        onDispose {
+            pauseViewerReceipt()
+            if (videoUuid != null) AudioPlaybackController.pauseRoundVideo(videoUuid)
+        }
+    }
+    var viewerProgress by remember(videoUuid) { mutableFloatStateOf(0f) }
+    var scrubProgress by remember(videoUuid) { mutableStateOf<Float?>(null) }
+    var bottomChromeHeight by remember { mutableIntStateOf(0) }
+    val videoBottomInset = with(LocalDensity.current) { bottomChromeHeight.toDp() }
+    val videoDuration by produceState(0, videoFile) {
+        if (videoFile != null) value = withContext(Dispatchers.IO) {
+            service.fileBackend.getLocalMediaRuntime(currentMessage)
+        }
+    }
+    val playing = viewerPlaying && videoUuid != null && AudioPlaybackController.roundVideoUuid == videoUuid
+    LaunchedEffect(playing) { if (!playing) pauseViewerReceipt() }
+    val openExternal: (() -> Unit)? = if (videoFile != null && videoUuid != null) {
+        {
+            pauseViewerReceipt()
+            viewerPlaying = false
+            AudioPlaybackController.pauseRoundVideo(videoUuid)
+            onOpenExternally(currentMessage)
+        }
+    } else null
+
     SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // The photo is what the glass looks through (recorded as the stack's screen), so the pager
         // alone; nothing glass is inside it.
         HorizontalPager(
             state = pagerState,
+            userScrollEnabled = scrubProgress == null,
             // The black behind the photo is part of what the glass looks through too.
             modifier = Modifier.fillMaxSize()
                 .then(if (glass) Modifier.layerBackdrop(viewerBackdrop).background(Color.Black) else Modifier),
         ) { page ->
-            MediaViewerPage(
-                service = service,
-                message = items[page],
-                revision = revision,
-                onTap = { chromeVisible = !chromeVisible },
-            )
+            val showPlayer = page == pagerState.currentPage && viewerOpened && videoFile != null && videoUuid != null
+            Box(
+                Modifier.fillMaxSize().padding(bottom = if (localVideo == true && chromeVisible) videoBottomInset else 0.dp),
+            ) {
+                if (showPlayer && videoFile != null && videoUuid != null) {
+                    Box(Modifier.fillMaxSize().clickable(indication = null,
+                        interactionSource = remember { MutableInteractionSource() }) {
+                        chromeVisible = !chromeVisible
+                    }) {
+                        RoundVideoPlayback(
+                            videoFile, playing, fit = true, seek = viewerSeek, initialProgress = viewerProgress,
+                            onStop = { viewerPlaying = false; AudioPlaybackController.pauseRoundVideo(videoUuid) },
+                            onStarted = {
+                                playbackReported = true
+                                ViewStatusManager.reportVideo(service, currentMessage, ViewStatusManager.WIRE_VIEWING)
+                            },
+                            onProgress = { viewerProgress = it },
+                            onFinished = {
+                                playbackReported = false
+                                viewerFinished = true
+                                ViewStatusManager.reportVideo(service, currentMessage, ViewStatusManager.WIRE_VIEWED)
+                            },
+                        )
+                    }
+                } else {
+                    MediaViewerPage(
+                        service = service,
+                        message = items[page],
+                        revision = revision,
+                        onTap = { chromeVisible = !chromeVisible },
+                    )
+                }
+            }
         }
         androidx.compose.animation.AnimatedVisibility(
             visible = chromeVisible,
@@ -705,6 +785,7 @@ private fun MediaViewerScreen(
                 onBack = onClose,
                 onShare = { onShare(currentMessage) },
                 onShowInChat = { onShowInChat(currentMessage) },
+                onOpenExternally = openExternal,
                 onDelete = { deleteTarget = currentMessage },
                 saveButton = {
                     // Its own AnimatedVisibility (rather than relying on the outer chrome one)
@@ -732,84 +813,6 @@ private fun MediaViewerScreen(
                 },
             )
         }
-        // Regular videos play inside this viewer, independently of the chat's auto-advance.
-        val videoUuid = currentMessage.getUuid()
-        val videoFile = remember(currentMessage, localVideo) {
-            if (localVideo == true) runCatching { service.fileBackend.getFile(currentMessage) }.getOrNull()
-            else null
-        }
-        var viewerPlaying by remember(videoUuid) { mutableStateOf(false) }
-        var viewerOpened by remember(videoUuid) { mutableStateOf(false) }
-        var viewerFinished by remember(videoUuid) { mutableStateOf(false) }
-        var playbackReported by remember(videoUuid) { mutableStateOf(false) }
-        var viewerSeek by remember(videoUuid) { mutableStateOf<RoundVideoSeek?>(null) }
-        fun pauseViewerReceipt() {
-            if (playbackReported) {
-                playbackReported = false
-                ViewStatusManager.reportVideo(service, currentMessage, ViewStatusManager.WIRE_PAUSED)
-            }
-        }
-        DisposableEffect(videoUuid) {
-            onDispose {
-                pauseViewerReceipt()
-                if (videoUuid != null) AudioPlaybackController.pauseRoundVideo(videoUuid)
-            }
-        }
-        if (videoFile != null && videoUuid != null) {
-            val playing = viewerPlaying && AudioPlaybackController.roundVideoUuid == videoUuid
-            LaunchedEffect(playing) { if (!playing) pauseViewerReceipt() }
-            if (viewerOpened) {
-                RoundVideoPlayback(
-                    videoFile, playing, fit = true, seek = viewerSeek,
-                    onStop = { viewerPlaying = false; AudioPlaybackController.pauseRoundVideo(videoUuid) },
-                    onStarted = {
-                        playbackReported = true
-                        ViewStatusManager.reportVideo(service, currentMessage, ViewStatusManager.WIRE_VIEWING)
-                    },
-                    onFinished = {
-                        playbackReported = false
-                        viewerFinished = true
-                        ViewStatusManager.reportVideo(service, currentMessage, ViewStatusManager.WIRE_VIEWED)
-                    },
-                )
-            }
-            if (!pagerState.isScrollInProgress) {
-                androidx.compose.material3.IconButton(
-                    onClick = {
-                        if (playing) {
-                            viewerPlaying = false
-                            AudioPlaybackController.pauseRoundVideo(videoUuid)
-                        } else {
-                            if (viewerFinished) viewerSeek = RoundVideoSeek(0f)
-                            viewerFinished = false
-                            viewerOpened = true
-                            viewerPlaying = true
-                            AudioPlaybackController.playRoundVideo(videoUuid, keepRoundPreview = false)
-                        }
-                    },
-                    modifier = Modifier.align(Alignment.Center)
-                        .background(Color.Black.copy(alpha = 0.55f), CircleShape),
-                ) {
-                    Icon(painterResource(if (playing) R.drawable.ic_pause_24dp else R.drawable.ic_play_arrow_24dp),
-                        stringResource(if (playing) R.string.recording_pause else R.string.play_video), tint = Color.White)
-                }
-                if (chromeVisible) {
-                    androidx.compose.material3.TextButton(
-                        onClick = {
-                            pauseViewerReceipt()
-                            viewerPlaying = false
-                            AudioPlaybackController.pauseRoundVideo(videoUuid)
-                            onOpenExternally(currentMessage)
-                        },
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 84.dp),
-                    ) {
-                        Icon(painterResource(R.drawable.ic_video_open_external), null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.video_open_external))
-                    }
-                }
-            }
-        }
         if (localVideo == false && !pagerState.isScrollInProgress) {
             Text(stringResource(R.string.error_file_not_found), color = Color.White,
                 modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.7f), CircleShape)
@@ -824,6 +827,7 @@ private fun MediaViewerScreen(
                     else R.string.delete_files
                 ),
                 onShowInChat = { onShowInChat(currentMessage) },
+                onOpenExternally = openExternal,
                 onDelete = { deleteTarget = currentMessage },
                 fluid = viewerHost,
             )
@@ -834,14 +838,47 @@ private fun MediaViewerScreen(
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomStart),
         ) {
-            MediaViewerFilmstrip(
-                service = service,
-                items = items,
-                currentIndex = pagerState.currentPage,
-                batchUuids = batchUuids,
-                inBatch = inBatch,
-                onSelect = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
-            )
+            Column(Modifier.onSizeChanged { bottomChromeHeight = it.height }) {
+                if (videoFile != null && videoUuid != null) {
+                    VideoTransport(
+                        playing = playing,
+                        progress = scrubProgress ?: viewerProgress,
+                        durationMs = videoDuration,
+                        onPlayPause = {
+                            if (playing) {
+                                viewerPlaying = false
+                                AudioPlaybackController.pauseRoundVideo(videoUuid)
+                            } else {
+                                if (viewerFinished) {
+                                    viewerSeek = RoundVideoSeek(0f)
+                                    viewerProgress = 0f
+                                }
+                                viewerFinished = false
+                                viewerOpened = true
+                                viewerPlaying = true
+                                AudioPlaybackController.playRoundVideo(videoUuid, keepRoundPreview = false)
+                            }
+                        },
+                        onScrub = { scrubProgress = it },
+                        onSeek = {
+                            val fraction = scrubProgress ?: return@VideoTransport
+                            scrubProgress = null
+                            viewerProgress = fraction
+                            viewerFinished = fraction >= 1f
+                            viewerSeek = RoundVideoSeek(fraction)
+                            viewerOpened = true
+                        },
+                    )
+                }
+                MediaViewerFilmstrip(
+                    service = service,
+                    items = items,
+                    currentIndex = pagerState.currentPage,
+                    batchUuids = batchUuids,
+                    inBatch = inBatch,
+                    onSelect = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
+                )
+            }
         }
         // Outgoing photo/video opened from a batch: its own status icons, bottom right above the
         // filmstrip -- the same two-icon rendering the chat footer uses (error left, live/check
@@ -857,7 +894,7 @@ private fun MediaViewerScreen(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(end = 14.dp, bottom = 76.dp),
+                .padding(end = 14.dp, bottom = if (videoFile != null) videoBottomInset else 76.dp),
         ) {
             if (viewerStatus != null) {
                 Box(
@@ -980,6 +1017,58 @@ private fun rememberViewerDateText(message: Message): String {
     return "$day · $time"
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun VideoTransport(
+    playing: Boolean,
+    progress: Float,
+    durationMs: Int,
+    onPlayPause: () -> Unit,
+    onScrub: (Float) -> Unit,
+    onSeek: () -> Unit,
+) {
+    val seekLabel = stringResource(R.string.video_seek)
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FilledIconButton(
+                onClick = onPlayPause,
+                shapes = IconButtonDefaults.shapes(
+                    shape = RoundedCornerShape(if (playing) 16.dp else 26.dp),
+                    pressedShape = RoundedCornerShape(12.dp),
+                ),
+                modifier = Modifier.size(52.dp),
+            ) {
+                Icon(painterResource(if (playing) R.drawable.ic_pause_24dp else R.drawable.ic_play_arrow_24dp),
+                    stringResource(if (playing) R.string.recording_pause else R.string.play_video))
+            }
+            Column(Modifier.weight(1f)) {
+                Slider(
+                    value = progress.coerceIn(0f, 1f),
+                    onValueChange = onScrub,
+                    onValueChangeFinished = onSeek,
+                    enabled = durationMs > 0,
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = seekLabel },
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(videoTime((durationMs * progress).toInt()), style = MaterialTheme.typography.labelMedium)
+                    Text(videoTime(durationMs), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
+private fun videoTime(milliseconds: Int): String =
+    eu.siacs.conversations.utils.TimeFrameUtils.formatElapsedTime(milliseconds.toLong(), false)
+
 @Composable
 private fun MediaViewerTopBar(
     message: Message,
@@ -991,6 +1080,7 @@ private fun MediaViewerTopBar(
     // only available up in the SharedTransitionLayout this bar itself doesn't have access to.
     saveButton: @Composable () -> Unit,
     onShowInChat: () -> Unit,
+    onOpenExternally: (() -> Unit)?,
     onDelete: () -> Unit,
 ) {
     val dateText = rememberViewerDateText(message)
@@ -1033,6 +1123,16 @@ private fun MediaViewerTopBar(
                             onShowInChat()
                         },
                     )
+                    if (onOpenExternally != null) {
+                        ExpressiveMenuItem(
+                            iconRes = R.drawable.ic_video_open_external,
+                            label = stringResource(R.string.video_open_external),
+                            onClick = {
+                                menuExpanded = false
+                                onOpenExternally()
+                            },
+                        )
+                    }
                     val deleteLabel = if (mediaKindOf(message) == MediaKind.IMAGE) {
                         stringResource(R.string.delete_images)
                     } else {

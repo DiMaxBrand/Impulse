@@ -213,8 +213,6 @@ private fun PulseEasterEgg() {
             )
             Text(stringResource(R.string.about_easter_egg_title), style = MaterialTheme.typography.headlineSmall,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            Text(stringResource(R.string.about_easter_egg), style = MaterialTheme.typography.bodyLarge,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Text(stringResource(R.string.about_pulse_instructions), style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 repeat(3) { index ->

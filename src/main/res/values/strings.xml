@@ -1999,7 +1999,6 @@
     <string name="about_read_license">Read the GPL</string>
     <string name="about_version">Version %1$s</string>
     <string name="about_easter_egg_title">You found the pulse.</string>
-    <string name="about_easter_egg">BTW this does nothing yet)</string>
     <string name="about_pulse_instructions">Tap the lit dot before time runs out.</string>
     <string name="about_pulse_lit_dot">Lit dot %1$d</string>
     <string name="about_pulse_dot">Dot %1$d</string>
@@ -2007,4 +2006,5 @@
     <string name="about_pulse_score">Score %1$d</string>
     <string name="about_pulse_play">Play</string>
     <string name="about_pulse_again">Play again</string>
+    <string name="video_seek">Video position</string>
 </resources>

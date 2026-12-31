@@ -255,6 +255,7 @@ fun LiquidViewerMenuOverlay(
     glass: GlassStack,
     deleteLabel: String,
     onShowInChat: () -> Unit,
+    onOpenExternally: (() -> Unit)? = null,
     onDelete: () -> Unit,
     /** The viewer bar's fluid host, when merging glass is on. */
     fluid: FluidGlassHost? = null,
@@ -263,6 +264,12 @@ fun LiquidViewerMenuOverlay(
         LiquidMenuItem(R.drawable.ic_visibility_24dp, stringResource(R.string.show_in_chat)) {
             menu.open = false
             onShowInChat()
+        }
+        if (onOpenExternally != null) {
+            LiquidMenuItem(R.drawable.ic_video_open_external, stringResource(R.string.video_open_external)) {
+                menu.open = false
+                onOpenExternally()
+            }
         }
         LiquidMenuItem(R.drawable.ic_delete_24dp, deleteLabel) {
             menu.open = false
