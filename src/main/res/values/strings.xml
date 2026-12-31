@@ -1987,4 +1987,16 @@
     <string name="round_video_switch_camera">Switch camera</string>
     <string name="channel_administrators">Administrators</string>
     <string name="news_members_hidden_admins">Channel members stay private. Nobody, including you, can see who\'s joined. The administrators are listed below.</string>
+    <string name="about_news">Impulse News</string>
+    <string name="about_source">Source code</string>
+    <string name="about_releases">Releases</string>
+    <string name="about_impulse_license">Impulse license</string>
+    <string name="about_conversations_license">Conversations license</string>
+    <string name="about_third_party">Third-party notices</string>
+    <string name="about_impulse_copyright">© 2026–2027 Dmitry Barnev</string>
+    <string name="about_conversations_copyright">© 2014–2026 Daniel Gultsch</string>
+    <string name="about_gpl_summary">Licensed under the GNU General Public License, version 3 or later. This software comes without warranty.</string>
+    <string name="about_read_license">Read the GPL</string>
+    <string name="about_version">Version %1$s</string>
+    <string name="about_easter_egg">You found the pulse.</string>
 </resources>

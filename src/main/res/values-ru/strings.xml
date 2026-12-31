@@ -2055,4 +2055,16 @@
     <string name="round_video_switch_camera">Переключить камеру</string>
     <string name="channel_administrators">Администраторы</string>
     <string name="news_members_hidden_admins">Список участников канала скрыт. Никто, включая вас, не видит, кто подписан. Администраторы перечислены ниже.</string>
+    <string name="about_news">Новости Импульса</string>
+    <string name="about_source">Исходный код</string>
+    <string name="about_releases">Выпуски</string>
+    <string name="about_impulse_license">Лицензия Импульса</string>
+    <string name="about_conversations_license">Лицензия Conversations</string>
+    <string name="about_third_party">Сторонние компоненты</string>
+    <string name="about_impulse_copyright">© 2026–2027 Дмитрий Барнев</string>
+    <string name="about_conversations_copyright">© 2014–2026 Даниэль Гультш</string>
+    <string name="about_gpl_summary">Распространяется по лицензии GNU GPL версии 3 или более поздней. Программа предоставляется без гарантий.</string>
+    <string name="about_read_license">Читать GNU GPL</string>
+    <string name="about_version">Версия %1$s</string>
+    <string name="about_easter_egg">Вы нашли пульс.</string>
 </resources>
