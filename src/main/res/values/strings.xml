@@ -1998,5 +1998,5 @@
     <string name="about_gpl_summary">Licensed under the GNU General Public License, version 3 or later. This software comes without warranty.</string>
     <string name="about_read_license">Read the GPL</string>
     <string name="about_version">Version %1$s</string>
-    <string name="about_easter_egg">You found the pulse. BTW, this does nothing.</string>
+    <string name="about_easter_egg">You found the pulse. BTW this goes nothing yet)</string>
 </resources>
