@@ -3222,9 +3222,6 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
                         val uuid = next.message.getUuid()!!
                         if (!AudioPlaybackController.isPlaying && AudioPlaybackController.roundVideoUuid == null) {
                             if (next.message.isRoundVideo()) {
-                                if (AudioPlaybackController.roundVideoProgress[uuid] == 1f) {
-                                    AudioPlaybackController.roundVideoProgress[uuid] = 0f
-                                }
                                 AudioPlaybackController.playRoundVideo(uuid)
                             } else AudioPlaybackController.play(uuid, file)
                         }
@@ -6508,9 +6505,9 @@ private fun MediaThumbnailBubble(
         }
     }
     LaunchedEffect(playingRound) { if (!playingRound) reportRoundPause() }
-    var hasRoundPreview by remember(uuid) { mutableStateOf(false) }
     var roundSeek by remember(uuid) { mutableStateOf<RoundVideoSeek?>(null) }
-    val roundProgress = uuid?.let { AudioPlaybackController.roundVideoProgress[it] } ?: 0f
+    val roundPosition = uuid?.let { AudioPlaybackController.roundVideoProgress[it] }
+    val roundProgress = roundPosition ?: 0f
     if (roundFile != null && uuid != null) {
         DisposableEffect(uuid) {
             onDispose {
@@ -6574,12 +6571,6 @@ private fun MediaThumbnailBubble(
                         if (roundFile != null && uuid != null) {
                             if (playingRound) AudioPlaybackController.pauseRoundVideo(uuid)
                             else {
-                                if (roundProgress >= 1f) {
-                                    AudioPlaybackController.roundVideoProgress[uuid] = 0f
-                                    roundSeek = RoundVideoSeek(0f)
-                                }
-                                hasRoundPreview = true
-                                AudioPlaybackController.roundVideoProgress[uuid] = roundProgress.takeIf { it < 1f } ?: 0f
                                 AudioPlaybackController.playRoundVideo(uuid)
                             }
                         } else onOpen()
@@ -6588,11 +6579,15 @@ private fun MediaThumbnailBubble(
             },
         contentAlignment = Alignment.Center,
     ) {
-        if ((hasRoundPreview || playingRound || roundProgress > 0f) && roundFile != null && uuid != null) {
+        if ((roundPosition != null || playingRound) && roundFile != null && uuid != null) {
             RoundVideoPlayback(
                 roundFile, playingRound,
                 onStop = { AudioPlaybackController.pauseRoundVideo(uuid) },
-                onProgress = { AudioPlaybackController.roundVideoProgress[uuid] = it },
+                onProgress = {
+                    if (AudioPlaybackController.roundVideoProgress.containsKey(uuid)) {
+                        AudioPlaybackController.roundVideoProgress[uuid] = it
+                    }
+                },
                 seek = roundSeek,
                 initialProgress = roundProgress,
                 onStarted = {
@@ -6601,9 +6596,8 @@ private fun MediaThumbnailBubble(
                 },
                 onFinished = {
                     roundWasPlaying = false
-                    hasRoundPreview = false
                     roundSeek = null
-                    AudioPlaybackController.roundVideoProgress.remove(uuid)
+                    AudioPlaybackController.resetRoundVideo(uuid)
                     ViewStatusManager.reportVideo(service, message, ViewStatusManager.WIRE_VIEWED)
                     AudioPlaybackController.onCompletion?.invoke(uuid)
                 },
@@ -6694,16 +6688,18 @@ private fun MediaThumbnailBubble(
             )
         }
 
-        if (roundFile != null && uuid != null && (hasRoundPreview || playingRound || roundProgress > 0f)) {
+        if (roundFile != null && uuid != null && (roundPosition != null || playingRound)) {
             RoundVideoProgressRing(roundProgress, playingRound) {
-                AudioPlaybackController.roundVideoProgress[uuid] = it
-                roundSeek = RoundVideoSeek(it)
+                if (AudioPlaybackController.roundVideoProgress.containsKey(uuid)) {
+                    AudioPlaybackController.roundVideoProgress[uuid] = it
+                    roundSeek = RoundVideoSeek(it)
+                }
             }
             if (!playingRound && roundProgress > 0f) {
                 IconButton(
                     onClick = {
-                        AudioPlaybackController.roundVideoProgress[uuid] = 0f
-                        roundSeek = RoundVideoSeek(0f)
+                        roundSeek = null
+                        AudioPlaybackController.resetRoundVideo(uuid)
                     },
                     modifier = Modifier.align(Alignment.Center).offset(x = 53.dp),
                 ) {

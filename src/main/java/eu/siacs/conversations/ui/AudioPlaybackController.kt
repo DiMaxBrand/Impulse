@@ -119,7 +119,13 @@ object AudioPlaybackController {
 
     internal fun playRoundVideo(uuid: String) {
         pauseForBackground()
+        if ((roundVideoProgress[uuid] ?: 1f) >= 1f) roundVideoProgress[uuid] = 0f
         roundVideoUuid = uuid
+    }
+
+    internal fun resetRoundVideo(uuid: String) {
+        roundVideoProgress.remove(uuid)
+        pauseRoundVideo(uuid)
     }
 
     internal fun pauseRoundVideo(uuid: String) {
