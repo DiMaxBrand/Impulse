@@ -117,9 +117,9 @@ object AudioPlaybackController {
     internal var roundVideoUuid by mutableStateOf<String?>(null)
         private set
 
-    internal fun playRoundVideo(uuid: String) {
+    internal fun playRoundVideo(uuid: String, keepRoundPreview: Boolean = true) {
         pauseForBackground()
-        if ((roundVideoProgress[uuid] ?: 1f) >= 1f) roundVideoProgress[uuid] = 0f
+        if (keepRoundPreview && (roundVideoProgress[uuid] ?: 1f) >= 1f) roundVideoProgress[uuid] = 0f
         roundVideoUuid = uuid
     }
 

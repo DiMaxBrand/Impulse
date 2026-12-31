@@ -6695,7 +6695,7 @@ private fun MediaThumbnailBubble(
                     roundSeek = RoundVideoSeek(it)
                 }
             }
-            if (!playingRound && roundProgress > 0f) {
+            if (!playingRound) {
                 IconButton(
                     onClick = {
                         roundSeek = null

@@ -784,7 +784,7 @@ private fun MediaViewerScreen(
                             viewerFinished = false
                             viewerOpened = true
                             viewerPlaying = true
-                            AudioPlaybackController.playRoundVideo(videoUuid)
+                            AudioPlaybackController.playRoundVideo(videoUuid, keepRoundPreview = false)
                         }
                     },
                     modifier = Modifier.align(Alignment.Center)
