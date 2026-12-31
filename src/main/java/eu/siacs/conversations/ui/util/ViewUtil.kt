@@ -23,13 +23,13 @@ object ViewUtil {
     }
 
     @JvmStatic
-    fun view(context: Context, file: File, uuid: String) {
+    fun view(context: Context, file: File, uuid: String): Boolean {
         if (!file.exists()) {
             Toast.makeText(context, R.string.file_deleted, Toast.LENGTH_SHORT).show()
-            return
+            return false
         }
         val mime = nullToWildcard(MimeUtils.getMimeType(file))
-        view(context, file, uuid, mime)
+        return view(context, file, uuid, mime)
     }
 
     @JvmStatic
@@ -37,7 +37,7 @@ object ViewUtil {
         return if (Strings.isNullOrEmpty(mime)) WILDCARD else mime!!
     }
 
-    private fun view(context: Context, file: File, uuid: String, mime: String) {
+    private fun view(context: Context, file: File, uuid: String, mime: String): Boolean {
         val openIntent = Intent(Intent.ACTION_VIEW)
         val uri: Uri
         try {
@@ -51,15 +51,17 @@ object ViewUtil {
                 context.getString(R.string.no_permission_to_access_x, file.absolutePath),
                 Toast.LENGTH_SHORT
             ).show()
-            return
+            return false
         }
         openIntent.setDataAndType(uri, mime)
         openIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         try {
             context.startActivity(openIntent)
+            return true
         } catch (e: ActivityNotFoundException) {
             Toast.makeText(context, R.string.no_application_found_to_open_file, Toast.LENGTH_SHORT)
                 .show()
+            return false
         }
     }
 }

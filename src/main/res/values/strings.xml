@@ -1113,8 +1113,8 @@
     <string name="status_legend_files_note">Once uploaded, it follows the checkmarks listed under All messages.</string>
     <string name="status_legend_eye_viewing">They have it open, or just tapped play</string>
     <string name="status_legend_eye_viewed">Confirmed viewed</string>
-    <string name="status_legend_eye_half">Video only: came back, but not around when it should\'ve ended — watched, not confirmed fully</string>
-    <string name="status_legend_eye_unknown">Video only: never came back — probably watched, unconfirmed</string>
+    <string name="status_legend_eye_half">Video paused</string>
+    <string name="status_legend_eye_unknown">Opened outside Impulse · progress unknown</string>
     <string name="status_legend_listening">Listening now</string>
     <string name="status_legend_listened">Fully listened</string>
     <string name="status_legend_listen_unknown">Should be done listening, but unconfirmed</string>
@@ -1982,4 +1982,6 @@
     <string name="ringtone_offer_keep">Keep my ringtone</string>
     <string name="custom_incoming_ringtone_title">Use your own ringtone</string>
     <string name="custom_incoming_ringtone_summary">Keep your ringtone with the new outgoing call sounds.</string>
+    <string name="round_video_restart">Reset video to start</string>
+    <string name="video_open_external">Open in another app</string>
 </resources>

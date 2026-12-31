@@ -1404,8 +1404,8 @@
     <string name="status_legend_files_note">После загрузки статус меняется так же, как в разделе «Все сообщения».</string>
     <string name="status_legend_eye_viewing">Сейчас открыто или только что нажали воспроизведение</string>
     <string name="status_legend_eye_viewed">Просмотр подтверждён</string>
-    <string name="status_legend_eye_half">Только для видео: вернулись в приложение, но не тогда, когда видео должно было закончиться — что-то посмотрели, но не факт, что до конца</string>
-    <string name="status_legend_eye_unknown">Только для видео: не вернулись в приложение — вероятно, посмотрели, но точно не известно</string>
+    <string name="status_legend_eye_half">Видео на паузе</string>
+    <string name="status_legend_eye_unknown">Открыто вне Импульса · прогресс неизвестен</string>
     <string name="status_legend_listening">Слушают прямо сейчас</string>
     <string name="status_legend_listened">Прослушано полностью</string>
     <string name="status_legend_listen_unknown">Должны были дослушать, но не подтверждено</string>
@@ -2050,4 +2050,6 @@
     <string name="ringtone_offer_keep">Оставить свою мелодию</string>
     <string name="custom_incoming_ringtone_title">Использовать свою мелодию</string>
     <string name="custom_incoming_ringtone_summary">Сохраните свою мелодию и новые звуки исходящих звонков.</string>
+    <string name="round_video_restart">Вернуть видео к началу</string>
+    <string name="video_open_external">Открыть в другом приложении</string>
 </resources>

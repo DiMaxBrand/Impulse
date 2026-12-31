@@ -399,8 +399,8 @@ private fun RoundVideoContent(
                 .clickable(remember { MutableInteractionSource() }, indication = null) {})
         }
         val diameter = minOf((maxWidth - 32.dp).coerceAtLeast(0.dp), (maxHeight - 112.dp).coerceAtLeast(0.dp), 320.dp)
-        val trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
-        val recordColor = MaterialTheme.colorScheme.error
+        val trackColor = Color.Gray.copy(alpha = 0.85f)
+        val recordColor = Color.White
         val ringProgress = androidx.compose.animation.core.animateFloatAsState(
             elapsed.toFloat() / RoundVideoLimitMs, tween(180), label = "videoRingProgress",
         )
@@ -453,10 +453,15 @@ internal fun RoundVideoPlayback(
     playing: Boolean,
     onStop: () -> Unit,
     onProgress: ((Float) -> Unit)? = null,
+    seek: RoundVideoSeek? = null,
+    initialProgress: Float = 0f,
+    onFinished: (() -> Unit)? = null,
+    onStarted: (() -> Unit)? = null,
+    fit: Boolean = false,
 ) {
-    val latestPlaying by rememberUpdatedState(playing)
     val latestOnStop by rememberUpdatedState(onStop)
     val latestOnProgress by rememberUpdatedState(onProgress)
+    val latestOnFinished by rememberUpdatedState(onFinished)
     val owner = LocalLifecycleOwner.current
     var player by remember(file) { mutableStateOf<android.media.MediaPlayer?>(null) }
     fun release() {
@@ -476,10 +481,22 @@ internal fun RoundVideoPlayback(
         }
     }
     var prepared by remember(file) { mutableStateOf(false) }
+    LaunchedEffect(player, prepared, seek) {
+        if (prepared && seek != null) player?.let {
+            it.seekTo((it.duration * seek.fraction).toInt())
+        }
+    }
     LaunchedEffect(player, playing, prepared) {
         if (prepared) player?.let {
-            if (playing && !it.isPlaying) it.start()
-            else if (!playing && it.isPlaying) it.pause()
+            if (playing && !it.isPlaying) {
+                it.start()
+                onStarted?.invoke()
+            }
+            else if (!playing && it.isPlaying) {
+                it.pause()
+                val duration = it.duration
+                if (duration > 0) latestOnProgress?.invoke(it.currentPosition.toFloat() / duration)
+            }
         }
     }
     LaunchedEffect(player, playing, prepared) {
@@ -497,7 +514,9 @@ internal fun RoundVideoPlayback(
                 android.view.TextureView(context).apply {
                     fun updateCrop(mp: android.media.MediaPlayer) {
                         if (width <= 0 || height <= 0 || mp.videoWidth <= 0 || mp.videoHeight <= 0) return
-                        val scale = maxOf(width.toFloat() / mp.videoWidth, height.toFloat() / mp.videoHeight)
+                        val x = width.toFloat() / mp.videoWidth
+                        val y = height.toFloat() / mp.videoHeight
+                        val scale = if (fit) minOf(x, y) else maxOf(x, y)
                         setTransform(android.graphics.Matrix().apply {
                             setScale(scale * mp.videoWidth / width, scale * mp.videoHeight / height,
                                 width / 2f, height / 2f)
@@ -517,13 +536,15 @@ internal fun RoundVideoPlayback(
                                 }
                                 mp.setOnPreparedListener {
                                     updateCrop(it)
+                                    if (seek == null && initialProgress > 0f) {
+                                        it.seekTo((it.duration * initialProgress).toInt())
+                                    }
                                     prepared = true
-                                    if (!latestPlaying) it.seekTo(1)
                                 }
                                 mp.setOnCompletionListener {
-                                    it.seekTo(1)
-                                    latestOnProgress?.invoke(0f)
+                                    latestOnProgress?.invoke(1f)
                                     latestOnStop()
+                                    latestOnFinished?.invoke()
                                 }
                                 mp.setOnErrorListener { _, _, _ -> prepared = false; latestOnStop(); true }
                                 player = mp

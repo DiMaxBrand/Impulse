@@ -3201,7 +3201,7 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
             // reverseLayout=true: index 0 is the bottom (newest). Lower index = newer = below.
             val next = items.take(completedIdx)
                 .filterIsInstance<ChatItem.Msg>()
-                .lastOrNull { it.message.mimeType?.startsWith("audio/") == true }
+                .lastOrNull { it.message.mimeType?.startsWith("audio/") == true || it.message.isRoundVideo() }
             if (next != null) {
                 val activity = context as? eu.siacs.conversations.ui.XmppActivity
                 val file = try { if (next.message.conversation is DemoConversation) next.message.relativeFilePath?.file() else activity?.xmppConnectionService?.fileBackend?.getFile(next.message) } catch (_: Exception) { null }
@@ -3219,7 +3219,15 @@ private fun androidx.compose.animation.SharedTransitionScope.MessageList(
                         }
                         // Start playback after scroll settles to avoid recomposition racing the animation
                         kotlinx.coroutines.delay(400)
-                        AudioPlaybackController.play(next.message.getUuid()!!, file)
+                        val uuid = next.message.getUuid()!!
+                        if (!AudioPlaybackController.isPlaying && AudioPlaybackController.roundVideoUuid == null) {
+                            if (next.message.isRoundVideo()) {
+                                if (AudioPlaybackController.roundVideoProgress[uuid] == 1f) {
+                                    AudioPlaybackController.roundVideoProgress[uuid] = 0f
+                                }
+                                AudioPlaybackController.playRoundVideo(uuid)
+                            } else AudioPlaybackController.play(uuid, file)
+                        }
                     }
                 }
             }
@@ -6312,7 +6320,7 @@ private fun AudioMessageContent(message: Message) {
             value = animatedFraction.value,
             onValueChange = { fraction ->
                 val target = (fraction * durationMs).toInt()
-                AudioPlaybackController.seekTo(uuid, file, target)
+                AudioPlaybackController.seekTo(uuid, target)
                 tick++
             },
             interactionSource = sliderInteractionSource,
@@ -6478,7 +6486,27 @@ private fun MediaThumbnailBubble(
     val roundFile = if (round && !uploading) remember(uuid, fileBackend) {
         runCatching { fileBackend?.getFile(message)?.takeIf { it.isFile } }.getOrNull()
     } else null
-    var playingRound by remember(uuid) { mutableStateOf(false) }
+    val playingRound = uuid != null && AudioPlaybackController.roundVideoUuid == uuid
+    var roundWasPlaying by remember(uuid) { mutableStateOf(false) }
+    val service = activity?.xmppConnectionService
+    fun reportRoundPause() {
+        if (roundWasPlaying) {
+            roundWasPlaying = false
+            ViewStatusManager.reportVideo(service, message, ViewStatusManager.WIRE_PAUSED)
+        }
+    }
+    LaunchedEffect(playingRound) { if (!playingRound) reportRoundPause() }
+    var hasRoundPreview by remember(uuid) { mutableStateOf(false) }
+    var roundSeek by remember(uuid) { mutableStateOf<RoundVideoSeek?>(null) }
+    val roundProgress = uuid?.let { AudioPlaybackController.roundVideoProgress[it] } ?: 0f
+    if (roundFile != null && uuid != null) {
+        DisposableEffect(uuid) {
+            onDispose {
+                reportRoundPause()
+                AudioPlaybackController.pauseRoundVideo(uuid)
+            }
+        }
+    }
     val rawRatio = aspectRatio.coerceAtLeast(0.01f)
     val cropScale = if (message.mimeType == "application/pdf") 1f else maxOf(1f, 0.75f / rawRatio)
     val sizePx = with(LocalDensity.current) { (280.dp.toPx() * cropScale).toInt().coerceAtMost(2048) }
@@ -6531,14 +6559,39 @@ private fun MediaThumbnailBubble(
             .let { base ->
                 if (onOpen != null) {
                     base.combinedClickable(onClick = {
-                        if (roundFile != null) playingRound = !playingRound else onOpen()
+                        if (roundFile != null && uuid != null) {
+                            if (playingRound) AudioPlaybackController.pauseRoundVideo(uuid)
+                            else {
+                                if (roundProgress >= 1f) {
+                                    AudioPlaybackController.roundVideoProgress[uuid] = 0f
+                                    roundSeek = RoundVideoSeek(0f)
+                                }
+                                hasRoundPreview = true
+                                AudioPlaybackController.playRoundVideo(uuid)
+                            }
+                        } else onOpen()
                     }, onLongClick = onLongPress ?: {})
                 } else base
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (playingRound && roundFile != null) {
-            RoundVideoPlayback(roundFile, true, onStop = { playingRound = false })
+        if ((hasRoundPreview || playingRound || roundProgress > 0f) && roundFile != null && uuid != null) {
+            RoundVideoPlayback(
+                roundFile, playingRound,
+                onStop = { AudioPlaybackController.pauseRoundVideo(uuid) },
+                onProgress = { AudioPlaybackController.roundVideoProgress[uuid] = it },
+                seek = roundSeek,
+                initialProgress = roundProgress,
+                onStarted = {
+                    roundWasPlaying = true
+                    ViewStatusManager.reportVideo(service, message, ViewStatusManager.WIRE_VIEWING)
+                },
+                onFinished = {
+                    roundWasPlaying = false
+                    ViewStatusManager.reportVideo(service, message, ViewStatusManager.WIRE_VIEWED)
+                    AudioPlaybackController.onCompletion?.invoke(uuid)
+                },
+            )
         } else if (videoFile != null) {
             AndroidView(
                 factory = { ctx ->
@@ -6623,6 +6676,25 @@ private fun MediaThumbnailBubble(
                 color = Color.White,
                 trackColor = Color.White.copy(alpha = 0.30f),
             )
+        }
+
+        if (roundFile != null && uuid != null && (hasRoundPreview || playingRound || roundProgress > 0f)) {
+            RoundVideoProgressRing(roundProgress, playingRound) {
+                AudioPlaybackController.roundVideoProgress[uuid] = it
+                roundSeek = RoundVideoSeek(it)
+            }
+            if (!playingRound && roundProgress > 0f) {
+                IconButton(
+                    onClick = {
+                        AudioPlaybackController.roundVideoProgress[uuid] = 0f
+                        roundSeek = RoundVideoSeek(0f)
+                    },
+                    modifier = Modifier.align(Alignment.Center).offset(x = 53.dp),
+                ) {
+                    Icon(painterResource(R.drawable.ic_replay_24dp),
+                        stringResource(R.string.round_video_restart), tint = Color.White)
+                }
+            }
         }
 
         // Play affordance for a finished video — its own beat, delayed to land only once the
@@ -6965,8 +7037,7 @@ internal fun summarizeStatus(
     val states = viewable.map(::viewStateOf)
     val seen = states.count {
         it == ViewStatusManager.State.VIEWED ||
-            it == ViewStatusManager.State.HALF_VIEWED ||
-            it == ViewStatusManager.State.UNKNOWN
+            it == ViewStatusManager.State.HALF_VIEWED
     }
     val representative = groupStatusRepresentative(rest)
     val basePhase = voiceCheckmarkPhase(
@@ -6980,6 +7051,8 @@ internal fun summarizeStatus(
     val eye: ViewStatusManager.State? = when {
         // Real time wins: someone has one of these open right now.
         states.any { it == ViewStatusManager.State.VIEWING } -> ViewStatusManager.State.VIEWING
+        states.any { it == ViewStatusManager.State.PAUSED } -> ViewStatusManager.State.PAUSED
+        states.any { it == ViewStatusManager.State.UNKNOWN } -> ViewStatusManager.State.UNKNOWN
         // Terminal only once EVERY message in the batch has a verdict; the color is the least
         // confident one among them.
         viewable.isNotEmpty() && viewable.size == rest.size && seen == viewable.size ->
@@ -7030,8 +7103,7 @@ internal fun OutgoingStatusIcons(
             Spacer(Modifier.width(4.dp))
             val viewColor = when (eye) {
                 ViewStatusManager.State.VIEWED -> LocalSuccessColors.current.success
-                ViewStatusManager.State.HALF_VIEWED -> Color(0xFF42A5F5)
-                ViewStatusManager.State.UNKNOWN -> Color(0xFFF9A825)
+                ViewStatusManager.State.UNKNOWN -> Color(0xFF42A5F5)
                 else -> grayColor
             }
             AnimatedContent(

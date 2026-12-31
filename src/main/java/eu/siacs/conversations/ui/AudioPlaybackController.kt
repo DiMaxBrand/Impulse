@@ -54,8 +54,12 @@ object AudioPlaybackController {
         }
     }
 
-    fun seekTo(uuid: String, file: File, positionMs: Int) {
-        val mp = ensurePlayer(uuid, file) ?: return
+    fun seekTo(uuid: String, positionMs: Int) {
+        if (activeUuid != uuid) {
+            positions[uuid] = positionMs.coerceIn(0, durations[uuid] ?: Int.MAX_VALUE)
+            return
+        }
+        val mp = player ?: return
         try {
             val target = positionMs.coerceIn(0, durations[uuid] ?: Int.MAX_VALUE)
             mp.seekTo(target)
@@ -109,7 +113,21 @@ object AudioPlaybackController {
         return mp
     }
 
+    internal val roundVideoProgress = mutableStateMapOf<String, Float>()
+    internal var roundVideoUuid by mutableStateOf<String?>(null)
+        private set
+
+    internal fun playRoundVideo(uuid: String) {
+        pauseForBackground()
+        roundVideoUuid = uuid
+    }
+
+    internal fun pauseRoundVideo(uuid: String) {
+        if (roundVideoUuid == uuid) roundVideoUuid = null
+    }
+
     fun play(uuid: String, file: File) {
+        roundVideoUuid = null
         resumableOnReturn.remove(uuid)
         val wasPlayingThis = activeUuid == uuid && isPlaying
         val mp = ensurePlayer(uuid, file) ?: return

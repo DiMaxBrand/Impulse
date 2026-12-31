@@ -41,7 +41,7 @@ fun legendKeyFor(viewState: ViewStatusManager.State?, phase: CheckmarkPhase?): S
     when (viewState) {
         ViewStatusManager.State.VIEWING -> return StatusLegendKey.EYE_VIEWING
         ViewStatusManager.State.VIEWED -> return StatusLegendKey.EYE_VIEWED
-        ViewStatusManager.State.HALF_VIEWED -> return StatusLegendKey.EYE_HALF
+        ViewStatusManager.State.HALF_VIEWED, ViewStatusManager.State.PAUSED -> return StatusLegendKey.EYE_HALF
         ViewStatusManager.State.UNKNOWN -> return StatusLegendKey.EYE_UNKNOWN
         else -> {}
     }
@@ -73,8 +73,7 @@ object StatusLegendSheetState {
 }
 
 private val VIEWED_GREEN = Color(0xFF2E7D32)
-private val VIEW_HALF_BLUE = Color(0xFF42A5F5)
-private val VIEW_UNKNOWN_AMBER = Color(0xFFF9A825)
+private val VIEW_UNKNOWN_BLUE = Color(0xFF42A5F5)
 
 @Composable
 fun StatusLegendSheet(onDismiss: () -> Unit) {
@@ -119,8 +118,8 @@ fun StatusLegendSheet(onDismiss: () -> Unit) {
             LegendSection(stringResource(R.string.status_legend_section_media)) {
                 LegendItem(R.drawable.ic_visibility_24dp, null, R.string.status_legend_eye_viewing, current == StatusLegendKey.EYE_VIEWING)
                 LegendItem(R.drawable.ic_visibility_24dp, VIEWED_GREEN, R.string.status_legend_eye_viewed, current == StatusLegendKey.EYE_VIEWED)
-                LegendItem(R.drawable.ic_visibility_24dp, VIEW_HALF_BLUE, R.string.status_legend_eye_half, current == StatusLegendKey.EYE_HALF)
-                LegendItem(R.drawable.ic_visibility_24dp, VIEW_UNKNOWN_AMBER, R.string.status_legend_eye_unknown, current == StatusLegendKey.EYE_UNKNOWN)
+                LegendItem(R.drawable.ic_visibility_24dp, null, R.string.status_legend_eye_half, current == StatusLegendKey.EYE_HALF)
+                LegendItem(R.drawable.ic_visibility_24dp, VIEW_UNKNOWN_BLUE, R.string.status_legend_eye_unknown, current == StatusLegendKey.EYE_UNKNOWN)
             }
 
             LegendSection(stringResource(R.string.status_legend_section_voice)) {

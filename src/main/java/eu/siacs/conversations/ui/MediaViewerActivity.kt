@@ -65,6 +65,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -209,8 +210,9 @@ class MediaViewerActivity : XmppActivity() {
                             val file = xmppConnectionService.fileBackend.getFile(message)
                             if (!message.isDeleted && !mediaTransferInProgress(message.transferable?.getStatus()) &&
                                 file.hasLocalVideoData()) {
-                                ViewStatusManager.onVideoPlayTapped(xmppConnectionService, message)
-                                ViewUtil.view(this@MediaViewerActivity, file, message.getUuid() ?: "")
+                                if (ViewUtil.view(this@MediaViewerActivity, file, message.getUuid() ?: "")) {
+                                    ViewStatusManager.onVideoPlayTapped(xmppConnectionService, message)
+                                }
                             } else {
                                 Toast.makeText(this@MediaViewerActivity, R.string.error_file_not_found, Toast.LENGTH_SHORT).show()
                             }
@@ -658,7 +660,7 @@ private fun MediaViewerScreen(
             visible = chromeVisible,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopStart),
+            modifier = Modifier.align(Alignment.TopStart).zIndex(1f),
         ) {
             if (glass) {
                 LiquidViewerTopBar(
@@ -730,41 +732,81 @@ private fun MediaViewerScreen(
                 },
             )
         }
-        // Both styles sit above the pager. A thumbnail failure must never hide Play or
-        // put a spinner beneath it. A fading control cannot open the next page by mistake.
-        val canPlay = localVideo == true && !pagerState.isScrollInProgress
-        androidx.compose.animation.AnimatedVisibility(
-            visible = canPlay,
-            enter = fadeIn() + scaleIn(initialScale = 0.5f, animationSpec = spring(dampingRatio = 0.5f, stiffness = 380f)),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            val play = { onOpenExternally(currentMessage) }
-            if (glass) {
-                LiquidGlassButton(
-                    onClick = play,
-                    enabled = canPlay,
-                    glass = glassStack,
-                    surfaceColor = Color.Transparent,
-                    modifier = Modifier.size(78.dp),
+        // Regular videos play inside this viewer, independently of the chat's auto-advance.
+        val videoUuid = currentMessage.getUuid()
+        val videoFile = remember(currentMessage, localVideo) {
+            if (localVideo == true) runCatching { service.fileBackend.getFile(currentMessage) }.getOrNull()
+            else null
+        }
+        var viewerPlaying by remember(videoUuid) { mutableStateOf(false) }
+        var viewerOpened by remember(videoUuid) { mutableStateOf(false) }
+        var viewerFinished by remember(videoUuid) { mutableStateOf(false) }
+        var playbackReported by remember(videoUuid) { mutableStateOf(false) }
+        var viewerSeek by remember(videoUuid) { mutableStateOf<RoundVideoSeek?>(null) }
+        fun pauseViewerReceipt() {
+            if (playbackReported) {
+                playbackReported = false
+                ViewStatusManager.reportVideo(service, currentMessage, ViewStatusManager.WIRE_PAUSED)
+            }
+        }
+        DisposableEffect(videoUuid) {
+            onDispose {
+                pauseViewerReceipt()
+                if (videoUuid != null) AudioPlaybackController.pauseRoundVideo(videoUuid)
+            }
+        }
+        if (videoFile != null && videoUuid != null) {
+            val playing = viewerPlaying && AudioPlaybackController.roundVideoUuid == videoUuid
+            LaunchedEffect(playing) { if (!playing) pauseViewerReceipt() }
+            if (viewerOpened) {
+                RoundVideoPlayback(
+                    videoFile, playing, fit = true, seek = viewerSeek,
+                    onStop = { viewerPlaying = false; AudioPlaybackController.pauseRoundVideo(videoUuid) },
+                    onStarted = {
+                        playbackReported = true
+                        ViewStatusManager.reportVideo(service, currentMessage, ViewStatusManager.WIRE_VIEWING)
+                    },
+                    onFinished = {
+                        playbackReported = false
+                        viewerFinished = true
+                        ViewStatusManager.reportVideo(service, currentMessage, ViewStatusManager.WIRE_VIEWED)
+                    },
+                )
+            }
+            if (!pagerState.isScrollInProgress) {
+                androidx.compose.material3.IconButton(
+                    onClick = {
+                        if (playing) {
+                            viewerPlaying = false
+                            AudioPlaybackController.pauseRoundVideo(videoUuid)
+                        } else {
+                            if (viewerFinished) viewerSeek = RoundVideoSeek(0f)
+                            viewerFinished = false
+                            viewerOpened = true
+                            viewerPlaying = true
+                            AudioPlaybackController.playRoundVideo(videoUuid)
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.Center)
+                        .background(Color.Black.copy(alpha = 0.55f), CircleShape),
                 ) {
-                    eu.siacs.conversations.ui.glass.InkRegion {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_play_arrow_24dp),
-                            contentDescription = stringResource(R.string.play_video),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(38.dp),
-                        )
-                    }
+                    Icon(painterResource(if (playing) R.drawable.ic_pause_24dp else R.drawable.ic_play_arrow_24dp),
+                        stringResource(if (playing) R.string.recording_pause else R.string.play_video), tint = Color.White)
                 }
-            } else {
-                Box(
-                    Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
-                        .clickable(enabled = canPlay, role = androidx.compose.ui.semantics.Role.Button, onClick = play),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(painterResource(R.drawable.ic_play_arrow_24dp), stringResource(R.string.play_video),
-                        tint = Color.White, modifier = Modifier.size(30.dp))
+                if (chromeVisible) {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            pauseViewerReceipt()
+                            viewerPlaying = false
+                            AudioPlaybackController.pauseRoundVideo(videoUuid)
+                            onOpenExternally(currentMessage)
+                        },
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 84.dp),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_video_open_external), null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.video_open_external))
+                    }
                 }
             }
         }

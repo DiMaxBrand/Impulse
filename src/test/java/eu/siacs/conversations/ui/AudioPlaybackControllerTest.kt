@@ -64,14 +64,12 @@ class AudioPlaybackControllerTest {
         assertEquals(listOf(ListenStatusManager.WIRE_LISTENING), transitions)
     }
 
-    @Test fun seekPreparationFailureDoesNotCrashOrPublishRequestedPosition() {
-        AudioPlaybackController.playerFactory = { object : MediaPlayer() {
-            override fun prepare() { throw IOException("bad audio") }
-        } }
-        AudioPlaybackController.seekTo("voice", audio, 3000)
-        assertNull(AudioPlaybackController.positions["voice"])
-        assertNull(AudioPlaybackController.activeUuid)
-        assertTrue(AudioPlaybackController.failedMessages["voice"] == true)
+    @Test fun seekingAnotherMessageKeepsTheCurrentMessagePlaying() {
+        AudioPlaybackController.play("voice", audio)
+        AudioPlaybackController.seekTo("other", 3000)
+        assertEquals(3000, AudioPlaybackController.positions["other"])
+        assertEquals("voice", AudioPlaybackController.activeUuid)
+        assertTrue(AudioPlaybackController.isPlaying)
     }
 
     @Test fun asynchronousPlaybackErrorDoesNotCompleteOrMarkListened() {
