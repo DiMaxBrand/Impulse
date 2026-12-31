@@ -2052,4 +2052,5 @@
     <string name="custom_incoming_ringtone_summary">Сохраните свою мелодию и новые звуки исходящих звонков.</string>
     <string name="round_video_restart">Вернуть видео к началу</string>
     <string name="video_open_external">Открыть в другом приложении</string>
+    <string name="round_video_switch_camera">Переключить камеру</string>
 </resources>

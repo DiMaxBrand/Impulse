@@ -151,6 +151,7 @@ internal fun RoundVideoOverlay(state: ConversationScreenState, listener: Convers
 private const val RoundVideoLimitMs = 60_000L
 
 @Composable
+@androidx.annotation.OptIn(androidx.camera.video.ExperimentalPersistentRecording::class)
 private fun RoundVideoContent(
     open: Boolean,
     bounds: Modifier,
@@ -179,6 +180,9 @@ private fun RoundVideoContent(
         }
     }
     var capture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    var switchCamera by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var switchingCamera by remember { mutableStateOf(false) }
+    val cameraTurn = remember { Animatable(0f) }
     var error by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf<Recording?>(null) }
     var pending by remember { mutableStateOf<File?>(null) }
@@ -245,10 +249,53 @@ private fun RoundVideoContent(
                     runCatching {
                         val camera = future.get()
                         provider = camera
-                        val selector = if (camera.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA))
-                            CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-                        camera.bindToLifecycle(owner, selector, preview, video)
+                        val front = camera.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
+                        val rear = camera.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
+                        var facingFront = front
+                        fun bindCamera() {
+                            val selector = if (facingFront) CameraSelector.DEFAULT_FRONT_CAMERA
+                                else CameraSelector.DEFAULT_BACK_CAMERA
+                            camera.bindToLifecycle(owner, selector, preview, video)
+                        }
+                        bindCamera()
                         capture = video
+                        if (front && rear) {
+                            switchCamera = {
+                                if (!switchingCamera) {
+                                    switchingCamera = true
+                                    work.launch {
+                                        try {
+                                            cameraTurn.animateTo(1f, tween(150))
+                                            if (disposed) return@launch
+                                            camera.unbind(preview, video)
+                                            facingFront = !facingFront
+                                            try {
+                                                bindCamera()
+                                            } catch (_: RuntimeException) {
+                                                camera.unbind(preview, video)
+                                                facingFront = !facingFront
+                                                bindCamera()
+                                            }
+                                            // Keep the theme-colored face in view until CameraX delivers preview.
+                                            delay(80)
+                                            kotlinx.coroutines.withTimeoutOrNull(600) {
+                                                while (previewView.previewStreamState.value != PreviewView.StreamState.STREAMING) {
+                                                    delay(16)
+                                                }
+                                            }
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            error = true
+                                            recording?.stop()
+                                        } finally {
+                                            if (!disposed) cameraTurn.animateTo(0f, tween(170))
+                                            switchingCamera = false
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }.onFailure { error = true }
                 }
             }, executor)
@@ -257,6 +304,7 @@ private fun RoundVideoContent(
             disposed = true
             provider?.unbind(preview, video)
             capture = null
+            switchCamera = null
         }
     }
     val latestOpen by rememberUpdatedState(open)
@@ -274,7 +322,7 @@ private fun RoundVideoContent(
         try {
             recording = video.output.prepareRecording(
                 context, FileOutputOptions.Builder(file).setDurationLimitMillis(remaining).build(),
-            ).withAudioEnabled().start(executor) { event ->
+            ).withAudioEnabled().asPersistentRecording().start(executor) { event ->
                 when (event) {
                     is VideoRecordEvent.Status -> {
                         elapsed = (completedDuration + event.recordingStats.recordedDurationNanos / 1_000_000)
@@ -356,9 +404,9 @@ private fun RoundVideoContent(
         controls.elapsed = elapsed
         controls.levels = levels
         controls.paused = review != null
-        controls.canToggle = open && !finishing && trash.value == 0f &&
+        controls.canToggle = open && !switchingCamera && !finishing && trash.value == 0f &&
             (active || (capture != null && completedDuration < RoundVideoLimitMs))
-        controls.canSend = open && !finishing && (review != null || elapsed > completedDuration) && trash.value == 0f
+        controls.canSend = open && !switchingCamera && !finishing && (review != null || elapsed > completedDuration) && trash.value == 0f
         controls.canPreview = review != null
         controls.playing = playing
         if (review == null) controls.previewProgress = 0f
@@ -418,12 +466,13 @@ private fun RoundVideoContent(
                 alpha = if (p > 0.85f) (1f - p) / 0.15f else 1f
             },
         ) {
-            Surface(Modifier.fillMaxSize(), shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Surface(Modifier.fillMaxSize().graphicsLayer {
+                scaleX = 1f - 0.96f * cameraTurn.value
+            }, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Box(contentAlignment = Alignment.Center) {
                     if (permitted) {
                         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize().clip(CircleShape)
-                            .graphicsLayer { alpha = if (review == null) 1f else 0f })
+                            .graphicsLayer { alpha = if (review == null) 1f - cameraTurn.value else 0f })
                     }
                     if (review != null) RoundVideoPlayback(
                         review, playing, onStop = { playing = false },
@@ -431,6 +480,17 @@ private fun RoundVideoContent(
                     )
                     if (error) Text(stringResource(R.string.round_video_error),
                         modifier = Modifier.background(MaterialTheme.colorScheme.surface).padding(12.dp))
+                }
+            }
+            if (switchCamera != null && review == null) {
+                IconButton(
+                    onClick = { switchCamera?.invoke() },
+                    enabled = open && !switchingCamera && !finishing && trash.value == 0f,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f), CircleShape),
+                ) {
+                    Icon(painterResource(R.drawable.ic_flip_camera_android_24dp),
+                        stringResource(R.string.round_video_switch_camera))
                 }
             }
             if (elapsed > 0L && ringErased.value < 1f) {
