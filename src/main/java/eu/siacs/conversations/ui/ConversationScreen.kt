@@ -6698,8 +6698,11 @@ private fun MediaThumbnailBubble(
             if (!playingRound) {
                 IconButton(
                     onClick = {
+                        roundWasPlaying = false
                         roundSeek = null
                         AudioPlaybackController.resetRoundVideo(uuid)
+                        // Clearing the live receipt reveals any previously persisted watched receipt.
+                        ViewStatusManager.reportVideo(service, message, ViewStatusManager.WIRE_NOT_VIEWED)
                     },
                     modifier = Modifier.align(Alignment.Center).offset(x = 53.dp),
                 ) {
