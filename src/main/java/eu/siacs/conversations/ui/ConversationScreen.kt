@@ -5513,6 +5513,18 @@ private fun MessageBubble(
     val message = item.message
     val failed = message.status == Message.STATUS_SEND_FAILED
     val roundVideo = !message.isDeleted && message.isRoundVideo()
+    val roundUuid = message.getUuid()
+    val roundExpanded = roundVideo && roundUuid != null &&
+        (AudioPlaybackController.roundVideoUuid == roundUuid ||
+            AudioPlaybackController.roundVideoProgress.containsKey(roundUuid))
+    val roundWidth = if (roundVideo) {
+        androidx.compose.animation.core.animateDpAsState(
+            targetValue = if (roundExpanded) 264.dp else 224.dp,
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f),
+            label = "roundVideoSize",
+        ).value
+    } else 224.dp
+
     val standalone = roundVideo || (!message.isDeleted && message.bodyIsOnlyEmojis() &&
         !message.isFileOrImage && item.caption == null && message.repliedTo == null)
     val baseColor =
@@ -5614,8 +5626,8 @@ private fun MessageBubble(
             color = containerColor,
             contentColor = contentColor,
             modifier = launchModifier
-                .animatedSize(animateSizes && !launchingMessage)
-                .then(if (roundVideo) Modifier.width(224.dp)
+                .animatedSize(animateSizes && !launchingMessage && !roundVideo)
+                .then(if (roundVideo) Modifier.width(roundWidth)
                     else if (fittedMedia) Modifier.width(mediaWidth + 8.dp + if (hasTail) TAIL_WIDTH else 0.dp)
                     else Modifier.widthIn(max = if (hasTail) 320.dp + TAIL_WIDTH else 320.dp))
                 .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier),
@@ -6551,7 +6563,7 @@ private fun MediaThumbnailBubble(
     Box(
         modifier = Modifier
             .then(when {
-                round -> Modifier.widthIn(max = 224.dp).fillMaxWidth().aspectRatio(1f)
+                round -> Modifier.fillMaxWidth().aspectRatio(1f)
                 message.mimeType == "application/pdf" -> Modifier.widthIn(max = 280.dp).heightIn(max = 310.dp).aspectRatio(aspectRatio.coerceIn(0.25f, 4f))
                 else -> Modifier.fillMaxWidth().aspectRatio(aspectRatio.coerceIn(0.75f, 4f))
             })
@@ -6567,6 +6579,7 @@ private fun MediaThumbnailBubble(
                                     roundSeek = RoundVideoSeek(0f)
                                 }
                                 hasRoundPreview = true
+                                AudioPlaybackController.roundVideoProgress[uuid] = roundProgress.takeIf { it < 1f } ?: 0f
                                 AudioPlaybackController.playRoundVideo(uuid)
                             }
                         } else onOpen()
@@ -6588,6 +6601,9 @@ private fun MediaThumbnailBubble(
                 },
                 onFinished = {
                     roundWasPlaying = false
+                    hasRoundPreview = false
+                    roundSeek = null
+                    AudioPlaybackController.roundVideoProgress.remove(uuid)
                     ViewStatusManager.reportVideo(service, message, ViewStatusManager.WIRE_VIEWED)
                     AudioPlaybackController.onCompletion?.invoke(uuid)
                 },
