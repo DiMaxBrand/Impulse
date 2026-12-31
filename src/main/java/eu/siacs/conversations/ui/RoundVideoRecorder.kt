@@ -183,6 +183,8 @@ private fun RoundVideoContent(
     var switchCamera by remember { mutableStateOf<(() -> Unit)?>(null) }
     var switchingCamera by remember { mutableStateOf(false) }
     val cameraTurn = remember { Animatable(0f) }
+    val clipMarkers = remember { mutableListOf<Int>() }
+    var lastStatusAt by remember { mutableLongStateOf(0L) }
     var error by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf<Recording?>(null) }
     var pending by remember { mutableStateOf<File?>(null) }
@@ -267,11 +269,14 @@ private fun RoundVideoContent(
                                         try {
                                             cameraTurn.animateTo(1f, tween(150))
                                             if (disposed) return@launch
+                                            val activeClip = recording
                                             camera.unbind(preview, video)
                                             facingFront = !facingFront
+                                            var changedCamera = true
                                             try {
                                                 bindCamera()
                                             } catch (_: RuntimeException) {
+                                                changedCamera = false
                                                 camera.unbind(preview, video)
                                                 facingFront = !facingFront
                                                 bindCamera()
@@ -282,6 +287,12 @@ private fun RoundVideoContent(
                                                 while (previewView.previewStreamState.value != PreviewView.StreamState.STREAMING) {
                                                     delay(16)
                                                 }
+                                            }
+                                            if (changedCamera && activeClip != null && recording === activeClip) {
+                                                val sinceStatus = (android.os.SystemClock.elapsedRealtime() - lastStatusAt)
+                                                    .coerceIn(0L, 120L)
+                                                val position = elapsed - completedDuration + sinceStatus
+                                                if (position in 1L..RoundVideoLimitMs) clipMarkers.add(position.toInt())
                                             }
                                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                             throw cancelled
@@ -317,6 +328,8 @@ private fun RoundVideoContent(
         val previous = ready
         val file = newClip()
         playing = false
+        clipMarkers.clear()
+        lastStatusAt = 0L
         pending = file
         error = false
         try {
@@ -325,6 +338,7 @@ private fun RoundVideoContent(
             ).withAudioEnabled().asPersistentRecording().start(executor) { event ->
                 when (event) {
                     is VideoRecordEvent.Status -> {
+                        lastStatusAt = android.os.SystemClock.elapsedRealtime()
                         elapsed = (completedDuration + event.recordingStats.recordedDurationNanos / 1_000_000)
                             .coerceAtMost(RoundVideoLimitMs)
                         val amplitude = event.recordingStats.audioStats.audioAmplitude.coerceIn(0.0, 1.0)
@@ -349,11 +363,13 @@ private fun RoundVideoContent(
                             error = latestOpen && previous == null
                         } else {
                             val duration = event.recordingStats.recordedDurationNanos / 1_000_000
+                            val markers = clipMarkers.filter { it < duration }
                             if (previous == null) {
                                 pending = null
                                 finishing = false
                                 completedDuration = if (reachedLimit) RoundVideoLimitMs else duration
                                 elapsed = completedDuration
+                                runCatching { RoundVideoFlipTimeline.append(file, markers) }
                                 finishClip(file)
                             } else {
                                 finishing = true
@@ -361,7 +377,13 @@ private fun RoundVideoContent(
                                 work.launch {
                                     var transferred = false
                                     try {
-                                        withContext(Dispatchers.IO) { joinRoundVideo(previous, file, joined) }
+                                        withContext(Dispatchers.IO) {
+                                            val cut = joinRoundVideo(previous, file, joined)
+                                            runCatching {
+                                                RoundVideoFlipTimeline.append(joined,
+                                                    RoundVideoFlipTimeline.read(previous) + markers.map { it + cut })
+                                            }
+                                        }
                                         if (latestOpen) {
                                             transferred = true
                                             completedDuration = if (reachedLimit) RoundVideoLimitMs
@@ -568,7 +590,28 @@ internal fun RoundVideoPlayback(
             delay(40)
         }
     }
+    val markers by produceState(emptyList<Int>(), file) {
+        if (!fit) value = withContext(Dispatchers.IO) { RoundVideoFlipTimeline.read(file) }
+    }
+    val turn = remember(file) { mutableFloatStateOf(0f) }
+    val faceColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    LaunchedEffect(player, playing, prepared, markers) {
+        val current = player ?: return@LaunchedEffect
+        if (!prepared || !playing || markers.isEmpty()) {
+            turn.floatValue = 0f
+            return@LaunchedEffect
+        }
+        while (player === current && prepared) {
+            withFrameNanos {
+                val position = runCatching { current.currentPosition }.getOrDefault(0)
+                turn.floatValue = RoundVideoFlipTimeline.turnAt(markers, position)
+            }
+        }
+    }
     key(file) {
+        Box(Modifier.fillMaxSize().then(if (fit) Modifier else Modifier
+            .graphicsLayer { scaleX = 1f - 0.96f * turn.floatValue }
+            .clip(CircleShape).background(faceColor))) {
         AndroidView(
             factory = { context ->
                 android.view.TextureView(context).apply {
@@ -627,7 +670,8 @@ internal fun RoundVideoPlayback(
                     }
                 }
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - turn.floatValue },
         )
+        }
     }
 }

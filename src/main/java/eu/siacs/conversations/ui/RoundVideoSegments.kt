@@ -9,7 +9,7 @@ import java.io.File
 import java.nio.ByteBuffer
 
 /** Append clips from the same CameraX session without re-encoding. */
-internal fun joinRoundVideo(first: File, second: File, output: File) {
+internal fun joinRoundVideo(first: File, second: File, output: File): Int {
     val muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
     try {
         val info = MediaMetadataRetriever()
@@ -61,6 +61,7 @@ internal fun joinRoundVideo(first: File, second: File, output: File) {
             }
         }
         muxer.stop()
+        return (durationUs / 1000).toInt()
     } finally {
         muxer.release()
     }
