@@ -7019,8 +7019,9 @@ private fun isViewableMedia(m: Message): Boolean =
 
 private fun viewStateOf(m: Message): ViewStatusManager.State? {
     val uuid = m.getUuid() ?: return null
-    return ViewStatusManager.peerStates[uuid]
-        ?: if (m.viewStatus == Message.VIEW_STATUS_VIEWED) ViewStatusManager.State.VIEWED else null
+    return ViewStatusManager.peerStates[uuid]?.takeUnless {
+        m.isRoundVideo() && it == ViewStatusManager.State.UNKNOWN
+    } ?: if (m.viewStatus == Message.VIEW_STATUS_VIEWED) ViewStatusManager.State.VIEWED else null
 }
 
 /** [listenState] is only meaningful for a single voice message (batches never hold audio). */
