@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -27,11 +28,15 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import de.gultsch.common.MiniUri
 import eu.siacs.conversations.BuildConfig
 import eu.siacs.conversations.Config
 import eu.siacs.conversations.R
 import eu.siacs.conversations.utils.XmppUriLauncher
+import kotlinx.coroutines.delay
+import kotlin.random.Random
 
 private const val ImpulseRepository = "https://github.com/DiMaxBrand/Impulse"
 private const val ConversationsRepository = "https://codeberg.org/iNPUTmice/Conversations"
@@ -174,6 +179,19 @@ private fun PulseEasterEgg() {
         pulse.animateTo(1.15f, spring(dampingRatio = 0.75f, stiffness = 420f))
         pulse.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 250f))
     }
+    var deadline by remember { mutableLongStateOf(0L) }
+    var remaining by remember { mutableIntStateOf(0) }
+    var score by remember { mutableIntStateOf(0) }
+    var target by remember { mutableIntStateOf(0) }
+    val running = remaining > 0
+    LaunchedEffect(deadline) {
+        if (deadline == 0L) return@LaunchedEffect
+        while (remaining > 0) {
+            val left = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0)
+            remaining = ((left + 999) / 1000).toInt()
+            if (left > 0) delay(minOf(left, 100))
+        }
+    }
     Surface(
         modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
         shape = RoundedCornerShape(32.dp),
@@ -197,6 +215,50 @@ private fun PulseEasterEgg() {
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Text(stringResource(R.string.about_easter_egg), style = MaterialTheme.typography.bodyLarge,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text(stringResource(R.string.about_pulse_instructions), style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(3) { index ->
+                    val lit = running && index == target
+                    val label = stringResource(if (lit) R.string.about_pulse_lit_dot else R.string.about_pulse_dot, index + 1)
+                    val scale = androidx.compose.animation.core.animateFloatAsState(
+                        if (lit) 1.1f else 1f, spring(dampingRatio = 0.68f, stiffness = 450f),
+                        label = "pulseDot",
+                    )
+                    Surface(
+                        onClick = {
+                            if (remaining > 0 && index == target &&
+                                android.os.SystemClock.elapsedRealtime() < deadline) {
+                                score++
+                                target = (target + Random.nextInt(1, 3)) % 3
+                            }
+                        },
+                        enabled = running,
+                        shape = CircleShape,
+                        color = if (lit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(48.dp).graphicsLayer {
+                            scaleX = scale.value
+                            scaleY = scale.value
+                        }.semantics { contentDescription = label },
+                    ) {}
+                }
+            }
+            if (deadline != 0L) {
+                Text(
+                    if (running) stringResource(R.string.about_pulse_score_time, score, remaining)
+                    else stringResource(R.string.about_pulse_score, score),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+            if (!running) {
+                Button(onClick = {
+                    score = 0
+                    target = Random.nextInt(3)
+                    remaining = 10
+                    deadline = android.os.SystemClock.elapsedRealtime() + 10_000L
+                }) {
+                    Text(stringResource(if (deadline == 0L) R.string.about_pulse_play else R.string.about_pulse_again))
+                }
+            }
         }
     }
 }
