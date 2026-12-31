@@ -4,6 +4,12 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -15,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -149,9 +156,47 @@ private fun AboutHero() {
             TextButton(onClick = { taps = (taps + 1) % 8 }) {
                 Text(stringResource(R.string.about_version, BuildConfig.VERSION_NAME.substringBefore('+')))
             }
-            AnimatedVisibility(taps == 7) {
-                Text(stringResource(R.string.about_easter_egg), style = MaterialTheme.typography.labelLarge)
+            AnimatedVisibility(
+                visible = taps == 7,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                PulseEasterEgg()
             }
+        }
+    }
+}
+
+@Composable
+private fun PulseEasterEgg() {
+    val pulse = remember { Animatable(0.72f) }
+    LaunchedEffect(Unit) {
+        pulse.animateTo(1.15f, spring(dampingRatio = 0.75f, stiffness = 420f))
+        pulse.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 250f))
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        shape = RoundedCornerShape(32.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+    ) {
+        Column(
+            Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_favorite_24dp),
+                contentDescription = null,
+                modifier = Modifier.size(48.dp).graphicsLayer {
+                    scaleX = pulse.value
+                    scaleY = pulse.value
+                },
+            )
+            Text(stringResource(R.string.about_easter_egg_title), style = MaterialTheme.typography.headlineSmall,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text(stringResource(R.string.about_easter_egg), style = MaterialTheme.typography.bodyLarge,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }

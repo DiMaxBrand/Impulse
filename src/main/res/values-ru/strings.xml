@@ -2066,5 +2066,6 @@
     <string name="about_gpl_summary">Распространяется по лицензии GNU GPL версии 3 или более поздней. Программа предоставляется без гарантий.</string>
     <string name="about_read_license">Читать GNU GPL</string>
     <string name="about_version">Версия %1$s</string>
-    <string name="about_easter_egg">Вы нашли пульс. Кстати, пока это ничего не делает)</string>
+    <string name="about_easter_egg_title">Вы нашли пульс.</string>
+    <string name="about_easter_egg">Кстати, пока это ничего не делает)</string>
 </resources>
