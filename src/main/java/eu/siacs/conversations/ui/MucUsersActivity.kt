@@ -49,12 +49,15 @@ class MucUsersActivity :
         if (uuid != null) {
             mConversation = xmppConnectionService.findConversationByUuid(uuid)
         }
+        if (mConversation?.getMucOptions()?.isImpulseNews == true) {
+            title = getString(R.string.channel_administrators)
+        }
         loadAndSubmitUsers()
     }
 
     private fun loadAndSubmitUsers() {
         if (mConversation != null) {
-            allUsers = mConversation!!.getMucOptions().getUsers()
+            allUsers = mConversation!!.getMucOptions().getVisibleUsers()
             submitFilteredList(mSearchEditText?.text?.toString())
         }
     }

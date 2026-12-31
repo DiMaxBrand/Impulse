@@ -1985,4 +1985,6 @@
     <string name="round_video_restart">Reset video to start</string>
     <string name="video_open_external">Open in another app</string>
     <string name="round_video_switch_camera">Switch camera</string>
+    <string name="channel_administrators">Administrators</string>
+    <string name="news_members_hidden_admins">Channel members stay private. Nobody, including you, can see who\'s joined. The administrators are listed below.</string>
 </resources>

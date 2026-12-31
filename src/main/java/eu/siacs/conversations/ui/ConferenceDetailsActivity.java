@@ -844,46 +844,29 @@ public class ConferenceDetailsActivity extends XmppActivity
             this.binding.notificationStatusButton.setImageResource(
                     R.drawable.ic_notifications_none_24dp);
         }
-        final var userCount = mucOptions.getUserCount();
+        final var userCount = mucOptions.getVisibleUsers().size();
         this.binding.invite.setVisibility(mucOptions.canInvite() ? View.VISIBLE : View.GONE);
-        if (mucOptions.nonanonymous()) {
-            // Room already broadcasts real JIDs to every occupant via presence (whois=anyone) —
-            // that covers private groups AND non-anonymous public group chats alike — so showing
-            // the roster preview/browse flow here doesn't expose anything the protocol doesn't
-            // already hand out to every occupant.
-            this.binding.users.post(
-                    () -> {
-                        final var list =
-                                mucOptions.getUsersPreview(
-                                        GridManager.getCurrentColumnCount(binding.users));
-                        this.mUserPreviewAdapter.submitList(list);
-                    });
-            this.binding.users.setVisibility(View.VISIBLE);
-            this.binding.showUsers.setVisibility(userCount == 0 ? View.GONE : View.VISIBLE);
-            this.binding.showUsers.setText(
-                    getResources().getQuantityString(R.plurals.view_users, userCount, userCount));
-            this.binding.usersWrapper.setVisibility(
-                    userCount > 0 || mucOptions.canInvite() ? View.VISIBLE : View.GONE);
-            if (userCount == 0) {
-                this.binding.noUsersHints.setText(
-                        mucOptions.isPrivateAndNonAnonymous()
-                                ? R.string.no_users_hint_group_chat
-                                : R.string.no_users_hint_channel);
-                this.binding.noUsersHints.setVisibility(View.VISIBLE);
-            } else {
-                this.binding.noUsersHints.setVisibility(View.GONE);
-            }
-        } else {
-            // Semi-anonymous room (whois=moderators): nobody — not even the owner — gets a
-            // browsable list of who's joined. People didn't sign up to be listed, and moderation
-            // (ban/promote) doesn't need a roster to work; it can act on whoever sent a message.
-            this.mUserPreviewAdapter.submitList(Collections.emptyList());
-            this.binding.users.setVisibility(View.GONE);
-            this.binding.showUsers.setVisibility(View.GONE);
-            this.binding.noUsersHints.setText(R.string.channel_members_hidden);
-            this.binding.noUsersHints.setVisibility(View.VISIBLE);
-            this.binding.usersWrapper.setVisibility(View.VISIBLE);
-        }
+        final boolean news = mucOptions.isImpulseNews();
+        final boolean hasUsers = userCount > 0;
+        this.binding.users.post(() -> {
+            final var current = this.binding;
+            if (current == null || this.mConversation == null
+                    || this.mConversation.getMucOptions() != mucOptions) return;
+            this.mUserPreviewAdapter.submitList(
+                    mucOptions.getUsersPreview(GridManager.getCurrentColumnCount(current.users)));
+        });
+        this.binding.users.setVisibility(hasUsers ? View.VISIBLE : View.GONE);
+        this.binding.showUsers.setVisibility(hasUsers ? View.VISIBLE : View.GONE);
+        this.binding.showUsers.setText(news
+                ? getString(R.string.channel_administrators)
+                : getResources().getQuantityString(R.plurals.view_users, userCount, userCount));
+        this.binding.usersWrapper.setVisibility(
+                news || hasUsers || mucOptions.canInvite() ? View.VISIBLE : View.GONE);
+        this.binding.noUsersHints.setVisibility(news || !hasUsers ? View.VISIBLE : View.GONE);
+        this.binding.noUsersHints.setText(news
+                ? (hasUsers ? R.string.news_members_hidden_admins : R.string.channel_members_hidden)
+                : (mucOptions.isPrivateAndNonAnonymous()
+                        ? R.string.no_users_hint_group_chat : R.string.no_users_hint_channel));
     }
 
     private void displayToast(final String msg) {

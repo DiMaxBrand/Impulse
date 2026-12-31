@@ -556,6 +556,16 @@ public class MucOptions {
         }
     }
 
+    public boolean isImpulseNews() {
+        return Config.NEWS_CHANNEL.asBareJid().equals(conversation.getAddress().asBareJid());
+    }
+
+    public List<User> getVisibleUsers() {
+        final var users = getUsers();
+        if (!isImpulseNews()) return users;
+        return ImmutableList.copyOf(Iterables.filter(users, user -> user.ranks(Affiliation.ADMIN)));
+    }
+
     public List<User> getOnlineUsers() {
         synchronized (this.users) {
             return ImmutableList.copyOf(
@@ -587,6 +597,10 @@ public class MucOptions {
     }
 
     public List<User> getUsersPreview(final int max) {
+        if (isImpulseNews()) {
+            return ImmutableList.copyOf(
+                    Iterables.limit(VISUAL_ORDERING.sortedCopy(getVisibleUsers()), max));
+        }
         synchronized (this.users) {
             final Collection<User> users;
             if (Iterables.any(this.usersByOccupantId.keySet(), id -> id instanceof OccupantId)) {

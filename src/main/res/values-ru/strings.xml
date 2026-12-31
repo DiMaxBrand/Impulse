@@ -2053,4 +2053,6 @@
     <string name="round_video_restart">Вернуть видео к началу</string>
     <string name="video_open_external">Открыть в другом приложении</string>
     <string name="round_video_switch_camera">Переключить камеру</string>
+    <string name="channel_administrators">Администраторы</string>
+    <string name="news_members_hidden_admins">Список участников канала скрыт. Никто, включая вас, не видит, кто подписан. Администраторы перечислены ниже.</string>
 </resources>
