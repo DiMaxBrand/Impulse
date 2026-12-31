@@ -78,6 +78,9 @@ private val Gap = 8.dp
 private val Pad = 16.dp
 private val HeaderHeight = 24.dp
 
+internal fun attachmentBackFraction(progress: Float): Float =
+    1f - progress * progress * (3f - 2f * progress) / 3f
+
 /**
  * The attach card of the Material chat layout: the paperclip grows into a card above the message
  * bar, in the tertiary colour, with everything that can be attached (and, on a phone with the support
@@ -127,10 +130,9 @@ internal fun AttachCardOverlay(
             backEvents.collect { event ->
                 val p = smoothBackProgress(previousProgress, event.progress.coerceIn(0f, 1f))
                 previousProgress = p
-                val eased = p * p * (3f - 2f * p)
                 // Reuse the card's actual container-transform progress: the gesture owns its
                 // first third, and the existing close animation takes it the rest of the way.
-                progress.snapTo(1f - eased / 3f)
+                progress.snapTo(attachmentBackFraction(p))
             }
             // The system committed the gesture. Finish the same transform rather than snapping
             // the menu away at the gesture threshold.

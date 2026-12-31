@@ -53,6 +53,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -75,6 +76,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -678,6 +681,7 @@ private fun MediaViewerScreen(
     var scrubProgress by remember(videoUuid) { mutableStateOf<Float?>(null) }
     var bottomChromeHeight by remember { mutableIntStateOf(0) }
     val videoBottomInset = with(LocalDensity.current) { bottomChromeHeight.toDp() }
+    val viewerBackground = Color.Black
     val videoDuration by produceState(0, videoFile) {
         if (videoFile != null) value = withContext(Dispatchers.IO) {
             service.fileBackend.getLocalMediaRuntime(currentMessage)
@@ -695,7 +699,7 @@ private fun MediaViewerScreen(
     } else null
 
     SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(viewerBackground)) {
         // The photo is what the glass looks through (recorded as the stack's screen), so the pager
         // alone; nothing glass is inside it.
         HorizontalPager(
@@ -703,7 +707,7 @@ private fun MediaViewerScreen(
             userScrollEnabled = scrubProgress == null,
             // The black behind the photo is part of what the glass looks through too.
             modifier = Modifier.fillMaxSize()
-                .then(if (glass) Modifier.layerBackdrop(viewerBackdrop).background(Color.Black) else Modifier),
+                .then(if (glass) Modifier.layerBackdrop(viewerBackdrop).background(viewerBackground) else Modifier),
         ) { page ->
             val showPlayer = page == pagerState.currentPage && viewerOpened && videoFile != null && videoUuid != null
             Box(
@@ -844,6 +848,7 @@ private fun MediaViewerScreen(
             Column(Modifier.onSizeChanged { bottomChromeHeight = it.height }) {
                 if (videoFile != null && videoUuid != null) {
                     VideoTransport(
+                        background = viewerBackground,
                         playing = playing,
                         progress = scrubProgress ?: viewerProgress,
                         durationMs = videoDuration,
@@ -1023,6 +1028,7 @@ private fun rememberViewerDateText(message: Message): String {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun VideoTransport(
+    background: Color,
     playing: Boolean,
     progress: Float,
     durationMs: Int,
@@ -1031,52 +1037,85 @@ private fun VideoTransport(
     onSeek: () -> Unit,
 ) {
     val seekLabel = stringResource(R.string.video_seek)
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    val colors = MaterialTheme.colorScheme
+    val accent = remember(colors.primary, background) {
+        val preferred = colors.primary
+        if (videoControlContrast(preferred, background) >= 4.5f) {
+            preferred
+        } else {
+            listOf(Color(0xFFA9CBFF), Color(0xFF123D80))
+                .maxBy { videoControlContrast(it, background) }
+                .takeIf { videoControlContrast(it, background) >= 4.5f }
+                ?: videoControlMonochrome(background)
+        }
+    }
+    val iconColor = videoControlMonochrome(accent)
+    val inactiveTrack = lerp(background, accent, 0.65f)
+        .takeIf { videoControlContrast(it, background) >= 3f } ?: accent
+    val fraction = progress.coerceIn(0f, 1f)
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        FilledIconButton(
+            onClick = onPlayPause,
+            shapes = IconButtonDefaults.shapes(
+                shape = RoundedCornerShape(if (playing) 16.dp else 26.dp),
+                pressedShape = RoundedCornerShape(12.dp),
+            ),
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = accent,
+                contentColor = iconColor,
+            ),
+            modifier = Modifier.size(52.dp),
         ) {
-            FilledIconButton(
-                onClick = onPlayPause,
-                shapes = IconButtonDefaults.shapes(
-                    shape = RoundedCornerShape(if (playing) 16.dp else 26.dp),
-                    pressedShape = RoundedCornerShape(12.dp),
+            Icon(
+                painterResource(if (playing) R.drawable.ic_pause_24dp else R.drawable.ic_play_arrow_24dp),
+                stringResource(if (playing) R.string.recording_pause else R.string.play_video),
+            )
+        }
+        Column(Modifier.weight(1f)) {
+            Slider(
+                value = fraction,
+                onValueChange = onScrub,
+                onValueChangeFinished = onSeek,
+                enabled = durationMs > 0,
+                colors = SliderDefaults.colors(
+                    thumbColor = accent,
+                    activeTrackColor = accent,
+                    inactiveTrackColor = inactiveTrack,
+                    activeTickColor = iconColor,
+                    inactiveTickColor = background,
                 ),
-                modifier = Modifier.size(52.dp),
-            ) {
-                Icon(painterResource(if (playing) R.drawable.ic_pause_24dp else R.drawable.ic_play_arrow_24dp),
-                    stringResource(if (playing) R.string.recording_pause else R.string.play_video))
-            }
-            Column(Modifier.weight(1f)) {
-                Slider(
-                    value = progress.coerceIn(0f, 1f),
-                    onValueChange = onScrub,
-                    onValueChangeFinished = onSeek,
-                    enabled = durationMs > 0,
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = seekLabel },
-                )
-                VideoSeekTimes(progress.coerceIn(0f, 1f), durationMs)
-            }
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = seekLabel },
+            )
+            VideoSeekTimes(fraction, durationMs, accent)
         }
     }
 }
 
+private fun videoControlMonochrome(background: Color): Color =
+    if (videoControlContrast(Color.Black, background) >= 4.5f) Color.Black else Color.White
+
+private fun videoControlContrast(first: Color, second: Color): Float {
+    val firstLuminance = first.luminance()
+    val secondLuminance = second.luminance()
+    return (maxOf(firstLuminance, secondLuminance) + 0.05f) /
+        (minOf(firstLuminance, secondLuminance) + 0.05f)
+}
+
 @Composable
-private fun VideoSeekTimes(progress: Float, durationMs: Int) {
+private fun VideoSeekTimes(progress: Float, durationMs: Int, color: Color) {
     val elapsed = (durationMs * progress).roundToInt()
     val style = MaterialTheme.typography.labelMedium
     Layout(
         modifier = Modifier.fillMaxWidth(),
         content = {
-            Text(videoTime(elapsed), Modifier.clearAndSetSemantics {}, style = style, maxLines = 1)
+            Text(videoTime(elapsed), Modifier.clearAndSetSemantics {}, color = color, style = style, maxLines = 1)
             Text("−${videoTime((durationMs - elapsed).coerceAtLeast(0))}",
-                Modifier.clearAndSetSemantics {}, style = style, maxLines = 1)
-            Text(videoTime(durationMs), style = style, maxLines = 1)
+                Modifier.clearAndSetSemantics {}, color = color, style = style, maxLines = 1)
+            Text(videoTime(durationMs), color = color, style = style, maxLines = 1)
         },
     ) { measurables, constraints ->
         val (elapsedLabel, remainingLabel, totalLabel) =

@@ -1330,6 +1330,15 @@ fun ConversationScreen(state: ConversationScreenState, listener: ConversationScr
                     if (state.replyStatusPickerVisible.value) state.replyStatusPickerVisible.value = false
                     else state.attachCardOpen.value = false
                 },
+                onBackProgress = { progress ->
+                    if (state.attachCardOpen.value && !state.replyStatusPickerVisible.value) {
+                        if (progress == null) {
+                            state.attachProgress.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 520f))
+                        } else {
+                            state.attachProgress.snapTo(attachmentBackFraction(progress))
+                        }
+                    }
+                },
                 blurBehind = expressiveBlur,
                 blurProgress = { state.attachProgress.value },
             ) { inPanel -> AttachCardOverlay(state, listener, inPanel && coverKeyboard) }

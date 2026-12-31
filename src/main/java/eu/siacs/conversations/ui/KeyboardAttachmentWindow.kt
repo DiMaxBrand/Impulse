@@ -5,6 +5,8 @@ import android.os.Build
 import android.view.Gravity
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.annotation.RequiresApi
@@ -21,6 +23,8 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 internal fun android.view.View.canCoverAttachmentKeyboard(): Boolean =
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
@@ -38,6 +42,7 @@ internal fun LayoutCoordinates.attachmentBoundsOnScreen(): Rect {
 @Composable
 internal fun KeyboardAttachmentWindow(
     onBack: () -> Unit,
+    onBackProgress: suspend (Float?) -> Unit,
     blurBehind: Boolean = false,
     blurProgress: () -> Float,
     content: @Composable (Boolean) -> Unit,
@@ -46,6 +51,8 @@ internal fun KeyboardAttachmentWindow(
     val parent = rememberCompositionContext()
     val latestContent by rememberUpdatedState(content)
     val latestBack by rememberUpdatedState(onBack)
+    val latestBackProgress by rememberUpdatedState(onBackProgress)
+    val scope = rememberCoroutineScope()
     val latestBlurProgress by rememberUpdatedState(blurProgress)
     var useInlineFallback by remember(host) { mutableStateOf(false) }
     if (useInlineFallback) {
@@ -104,11 +111,23 @@ internal fun KeyboardAttachmentWindow(
             false
         }
         if (!added) useInlineFallback = true
-        val unregisterBack =
-            if (added && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        var backMotion: Job? = null
+        val unregisterBack = when {
+            !added -> null
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+                registerAttachmentPredictiveBack(host, onProgress = { progress ->
+                    backMotion?.cancel()
+                    backMotion = scope.launch { latestBackProgress(progress) }
+                }, dismiss = {
+                    backMotion?.cancel()
+                    latestBack()
+                })
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
                 registerAttachmentBack(host) { latestBack() }
-            } else null
+            else -> null
+        }
         onDispose {
+            backMotion?.cancel()
             unregisterBack?.invoke()
             panel.disposeComposition()
             if (added && panel.parent != null) manager.removeViewImmediate(panel)
@@ -116,6 +135,33 @@ internal fun KeyboardAttachmentWindow(
     }
 }
 
+
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+private fun registerAttachmentPredictiveBack(
+    host: android.view.View,
+    onProgress: (Float?) -> Unit,
+    dismiss: () -> Unit,
+): (() -> Unit)? {
+    val dispatcher = host.findOnBackInvokedDispatcher() ?: return null
+    val callback = object : OnBackAnimationCallback {
+        private var progress = 0f
+
+        override fun onBackStarted(backEvent: BackEvent) {
+            progress = 0f
+        }
+
+        override fun onBackProgressed(backEvent: BackEvent) {
+            progress = smoothBackProgress(progress, backEvent.progress.coerceIn(0f, 1f))
+            onProgress(progress)
+        }
+
+        override fun onBackCancelled() = onProgress(null)
+
+        override fun onBackInvoked() = dismiss()
+    }
+    dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
+    return { dispatcher.unregisterOnBackInvokedCallback(callback) }
+}
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private fun registerAttachmentBack(host: android.view.View, dismiss: () -> Unit): (() -> Unit)? {
