@@ -85,7 +85,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.core.content.ContextCompat
@@ -123,6 +125,7 @@ import kotlinx.coroutines.withContext
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
+import kotlin.math.roundToInt
 
 /**
  * Full-screen in-app photo/video viewer — replaces the external "Open with" gallery hand-off.
@@ -1057,9 +1060,48 @@ private fun VideoTransport(
                     enabled = durationMs > 0,
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = seekLabel },
                 )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(videoTime((durationMs * progress).toInt()), style = MaterialTheme.typography.labelMedium)
-                    Text(videoTime(durationMs), style = MaterialTheme.typography.labelMedium)
+                VideoSeekTimes(progress.coerceIn(0f, 1f), durationMs)
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoSeekTimes(progress: Float, durationMs: Int) {
+    val elapsed = (durationMs * progress).roundToInt()
+    val style = MaterialTheme.typography.labelMedium
+    Layout(
+        modifier = Modifier.fillMaxWidth(),
+        content = {
+            Text(videoTime(elapsed), Modifier.clearAndSetSemantics {}, style = style, maxLines = 1)
+            Text("−${videoTime((durationMs - elapsed).coerceAtLeast(0))}",
+                Modifier.clearAndSetSemantics {}, style = style, maxLines = 1)
+            Text(videoTime(durationMs), style = style, maxLines = 1)
+        },
+    ) { measurables, constraints ->
+        val (elapsedLabel, remainingLabel, totalLabel) =
+            measurables.map { it.measure(constraints.copy(minWidth = 0)) }
+        val width = constraints.maxWidth
+        val height = maxOf(elapsedLabel.height, remainingLabel.height, totalLabel.height)
+        val handleGap = 8.dp.roundToPx()
+        val fadeDistance = 10.dp.toPx()
+        val handleX = (width * progress).roundToInt()
+        val elapsedX = handleX - handleGap - elapsedLabel.width
+        val remainingX = handleX + handleGap
+        val totalX = width - totalLabel.width
+        val elapsedClearance = minOf(elapsedX, totalX - handleX)
+        val remainingClearance = totalX - handleGap - remainingX - remainingLabel.width
+
+        layout(width, height) {
+            totalLabel.placeRelative(totalX, 0)
+            if (durationMs > 0 && elapsedClearance > 0) {
+                elapsedLabel.placeRelativeWithLayer(elapsedX, 0) {
+                    alpha = (elapsedClearance / fadeDistance).coerceAtMost(1f)
+                }
+            }
+            if (durationMs > 0 && remainingClearance > 0) {
+                remainingLabel.placeRelativeWithLayer(remainingX, 0) {
+                    alpha = (remainingClearance / fadeDistance).coerceAtMost(1f)
                 }
             }
         }
