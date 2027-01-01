@@ -3,6 +3,8 @@ package eu.siacs.conversations.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.os.Build
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -58,6 +60,7 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -595,8 +598,47 @@ internal fun RoundVideoPlayback(
             it.seekTo((it.duration * seek.fraction).toInt())
         }
     }
-    LaunchedEffect(player, playing, prepared) {
-        if (prepared) player?.let {
+    var flipTimelineReady by remember(file, fit) { mutableStateOf(fit) }
+    val markers by produceState(emptyList<RoundVideoFlip>(), file) {
+        if (!fit) {
+            value = withContext(Dispatchers.IO) { RoundVideoFlipTimeline.read(file) }
+            if (value.isEmpty()) flipTimelineReady = true
+        }
+    }
+    val covers by produceState(emptyMap<RoundVideoFlip, Bitmap>(), file, markers) {
+        if (markers.isEmpty()) return@produceState
+        withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                if (runCatching { retriever.setDataSource(file.absolutePath) }.isFailure) {
+                    flipTimelineReady = true
+                    return@withContext
+                }
+                val frames = mutableMapOf<RoundVideoFlip, Bitmap>()
+                for (marker in markers) {
+                    ensureActive()
+                    val timeUs = marker.coverFrameMs * 1_000L
+                    val frame = runCatching {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                            retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, 32, 32)
+                        } else {
+                            retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                                ?.let { Bitmap.createScaledBitmap(it, 32, 32, true) }
+                        }
+                    }.getOrNull()
+                    if (frame != null) {
+                        frames[marker] = frame
+                        value = frames.toMap()
+                    }
+                    flipTimelineReady = true
+                }
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+    }
+    LaunchedEffect(player, playing, prepared, flipTimelineReady) {
+        if (prepared && flipTimelineReady) player?.let {
             if (playing && !it.isPlaying) {
                 it.start()
                 onStarted?.invoke()
@@ -617,40 +659,33 @@ internal fun RoundVideoPlayback(
             delay(40)
         }
     }
-    val markers by produceState(emptyList<RoundVideoFlip>(), file) {
-        if (!fit) value = withContext(Dispatchers.IO) { RoundVideoFlipTimeline.read(file) }
-    }
     val turn = remember(file) { mutableFloatStateOf(0f) }
     val flipBlur = remember(file) { mutableFloatStateOf(0f) }
-    var textureView by remember(file) { mutableStateOf<TextureView?>(null) }
-    var flipFrame by remember(file) { mutableStateOf<Bitmap?>(null) }
-    var frameAttempted by remember(file) { mutableStateOf(false) }
+    var activeFlip by remember(file) { mutableStateOf<RoundVideoFlip?>(null) }
     val faceColor = MaterialTheme.colorScheme.surfaceContainerHigh
     LaunchedEffect(player, playing, prepared, markers) {
         val current = player ?: return@LaunchedEffect
         if (!prepared || !playing || markers.isEmpty()) {
             turn.floatValue = 0f
             flipBlur.floatValue = 0f
-            flipFrame = null
-            frameAttempted = false
+            activeFlip = null
             return@LaunchedEffect
         }
         while (player === current && prepared) {
             withFrameNanos {
                 val position = runCatching { current.currentPosition }.getOrDefault(0)
-                val phase = RoundVideoFlipTimeline.turnAt(markers, position)
-                val opacity = RoundVideoFlipTimeline.blurAt(markers, position)
-                if (opacity == 0f) {
-                    flipFrame = null
-                    frameAttempted = false
-                } else if (!frameAttempted) {
-                    frameAttempted = true
-                    if (phase > 0f && phase < 0.95f) {
-                        flipFrame = runCatching { textureView?.getBitmap(32, 32) }.getOrNull()
+                var blur = 0f
+                var cover: RoundVideoFlip? = null
+                for (marker in markers) {
+                    val opacity = RoundVideoFlipTimeline.blurAt(marker, position)
+                    if (opacity > blur) {
+                        blur = opacity
+                        cover = marker
                     }
                 }
-                turn.floatValue = phase
-                flipBlur.floatValue = opacity
+                turn.floatValue = RoundVideoFlipTimeline.turnAt(markers, position)
+                flipBlur.floatValue = blur
+                activeFlip = cover
             }
         }
     }
@@ -661,7 +696,6 @@ internal fun RoundVideoPlayback(
         AndroidView(
             factory = { context ->
                 TextureView(context).apply {
-                    textureView = this
                     fun updateCrop(mp: android.media.MediaPlayer) {
                         if (width <= 0 || height <= 0 || mp.videoWidth <= 0 || mp.videoHeight <= 0) return
                         val x = width.toFloat() / mp.videoWidth
@@ -719,7 +753,7 @@ internal fun RoundVideoPlayback(
             },
             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - flipBlur.floatValue },
         )
-        RoundVideoFlipFrame(flipFrame) { flipBlur.floatValue }
+        RoundVideoFlipFrame(activeFlip?.let(covers::get)) { flipBlur.floatValue }
         }
     }
 }

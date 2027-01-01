@@ -54,10 +54,12 @@ class RoundVideoFlipTimelineTest {
         assertEquals(1f, RoundVideoFlipTimeline.turnAt(markers, 500), 0f)
         assertEquals(-0.5f, RoundVideoFlipTimeline.turnAt(markers, 585), 0.001f)
         assertEquals(0f, RoundVideoFlipTimeline.turnAt(markers, 670), 0f)
-        assertEquals(0f, RoundVideoFlipTimeline.blurAt(markers, 375), 0f)
-        assertEquals(1f, RoundVideoFlipTimeline.blurAt(markers, 470), 0f)
-        assertEquals(1f, RoundVideoFlipTimeline.blurAt(markers, 1100), 0f)
-        assertEquals(0.5f, RoundVideoFlipTimeline.blurAt(markers, 1155), 0.001f)
-        assertEquals(0f, RoundVideoFlipTimeline.blurAt(markers, 1210), 0f)
+        assertEquals(375, markers.single().coverFrameMs)
+        assertEquals(0, RoundVideoFlip(30, 400).coverFrameMs)
+        assertEquals(0f, RoundVideoFlipTimeline.blurAt(markers.single(), 375), 0f)
+        assertEquals(1f, RoundVideoFlipTimeline.blurAt(markers.single(), 470), 0f)
+        assertEquals(1f, RoundVideoFlipTimeline.blurAt(markers.single(), 1100), 0f)
+        assertEquals(0.5f, RoundVideoFlipTimeline.blurAt(markers.single(), 1155), 0.001f)
+        assertEquals(0f, RoundVideoFlipTimeline.blurAt(markers.single(), 1210), 0f)
     }
 }

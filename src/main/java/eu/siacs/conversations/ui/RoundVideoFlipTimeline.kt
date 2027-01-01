@@ -6,6 +6,8 @@ import java.util.UUID
 import kotlin.math.abs
 
 internal data class RoundVideoFlip(val closedAtMs: Int, val opensAtMs: Int) {
+    val coverFrameMs: Int get() = (closedAtMs - 125).coerceAtLeast(0)
+
     fun offsetBy(ms: Int) = RoundVideoFlip(closedAtMs + ms, opensAtMs + ms)
 }
 
@@ -85,14 +87,11 @@ internal object RoundVideoFlipTimeline {
         return turn * abs(turn) * (3f - 2f * abs(turn))
     }
 
-    fun blurAt(markers: List<RoundVideoFlip>, positionMs: Int): Float {
-        val opacity = markers.maxOfOrNull { flip ->
-            minOf(
-                (positionMs - (flip.closedAtMs - 125)) / 95f,
-                1f - (positionMs - flip.opensAtMs) / 110f,
-            )
-        }?.coerceIn(0f, 1f) ?: return 0f
+    fun blurAt(flip: RoundVideoFlip, positionMs: Int): Float {
+        val opacity = minOf(
+            (positionMs - (flip.closedAtMs - 125)) / 95f,
+            1f - (positionMs - flip.opensAtMs) / 110f,
+        ).coerceIn(0f, 1f)
         return opacity * opacity * (3f - 2f * opacity)
     }
-
 }
