@@ -2,6 +2,8 @@ package eu.siacs.conversations.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +23,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -33,8 +36,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -183,7 +189,10 @@ private fun RoundVideoContent(
     var switchCamera by remember { mutableStateOf<(() -> Unit)?>(null) }
     var switchingCamera by remember { mutableStateOf(false) }
     val cameraTurn = remember { Animatable(0f) }
-    val clipMarkers = remember { mutableListOf<Int>() }
+    val cameraBlur = remember { Animatable(0f) }
+    var flipFrame by remember { mutableStateOf<Bitmap?>(null) }
+    val clipMarkers = remember { mutableListOf<RoundVideoFlip>() }
+    var flipClosedAt by remember { mutableStateOf<Int?>(null) }
     var lastStatusAt by remember { mutableLongStateOf(0L) }
     var error by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf<Recording?>(null) }
@@ -196,6 +205,11 @@ private fun RoundVideoContent(
     var playing by remember { mutableStateOf(false) }
     var exitAfterRecording by remember { mutableStateOf<Boolean?>(null) }
     var sendAfterRecording by remember { mutableStateOf(false) }
+    fun clipPositionMs(): Int {
+        val sinceStatus = if (lastStatusAt == 0L) 0L else
+            (android.os.SystemClock.elapsedRealtime() - lastStatusAt).coerceIn(0L, 120L)
+        return (elapsed - completedDuration + sinceStatus).coerceIn(0L, RoundVideoLimitMs).toInt()
+    }
     fun finishClip(file: File) {
         if (sendAfterRecording) {
             sendAfterRecording = false
@@ -267,16 +281,24 @@ private fun RoundVideoContent(
                                     switchingCamera = true
                                     work.launch {
                                         try {
-                                            cameraTurn.animateTo(1f, tween(150))
+                                            flipFrame = runCatching {
+                                                previewView.bitmap?.let { Bitmap.createScaledBitmap(it, 32, 32, true) }
+                                            }.getOrNull()
+                                            launch { cameraBlur.animateTo(1f, tween(95)) }
+                                            cameraTurn.animateTo(0.86f, tween(125))
                                             if (disposed) return@launch
                                             val activeClip = recording
+                                            if (activeClip != null) flipClosedAt = clipPositionMs().coerceAtLeast(1)
+                                            launch {
+                                                cameraTurn.animateTo(1f, tween(25))
+                                                cameraTurn.snapTo(-1f)
+                                                cameraTurn.animateTo(0f, tween(170))
+                                            }
                                             camera.unbind(preview, video)
                                             facingFront = !facingFront
-                                            var changedCamera = true
                                             try {
                                                 bindCamera()
                                             } catch (_: RuntimeException) {
-                                                changedCamera = false
                                                 camera.unbind(preview, video)
                                                 facingFront = !facingFront
                                                 bindCamera()
@@ -288,19 +310,18 @@ private fun RoundVideoContent(
                                                     delay(16)
                                                 }
                                             }
-                                            if (changedCamera && activeClip != null && recording === activeClip) {
-                                                val sinceStatus = (android.os.SystemClock.elapsedRealtime() - lastStatusAt)
-                                                    .coerceIn(0L, 120L)
-                                                val position = elapsed - completedDuration + sinceStatus
-                                                if (position in 1L..RoundVideoLimitMs) clipMarkers.add(position.toInt())
-                                            }
                                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                             throw cancelled
                                         } catch (_: Exception) {
                                             error = true
                                             recording?.stop()
                                         } finally {
-                                            if (!disposed) cameraTurn.animateTo(0f, tween(170))
+                                            flipClosedAt?.let { closed ->
+                                                clipMarkers.add(RoundVideoFlip(closed, clipPositionMs().coerceAtLeast(closed)))
+                                            }
+                                            flipClosedAt = null
+                                            if (!disposed) cameraBlur.animateTo(0f, tween(110))
+                                            flipFrame = null
                                             switchingCamera = false
                                         }
                                     }
@@ -329,6 +350,7 @@ private fun RoundVideoContent(
         val file = newClip()
         playing = false
         clipMarkers.clear()
+        flipClosedAt = null
         lastStatusAt = 0L
         pending = file
         error = false
@@ -363,7 +385,11 @@ private fun RoundVideoContent(
                             error = latestOpen && previous == null
                         } else {
                             val duration = event.recordingStats.recordedDurationNanos / 1_000_000
-                            val markers = clipMarkers.filter { it < duration }
+                            val end = duration.toInt()
+                            val markers = clipMarkers.filter { it.closedAtMs < end }
+                                .map { it.copy(opensAtMs = it.opensAtMs.coerceAtMost(end)) } +
+                                listOfNotNull(flipClosedAt?.takeIf { it < end }?.let { RoundVideoFlip(it, end) })
+                            flipClosedAt = null
                             if (previous == null) {
                                 pending = null
                                 finishing = false
@@ -381,7 +407,7 @@ private fun RoundVideoContent(
                                             val cut = joinRoundVideo(previous, file, joined)
                                             runCatching {
                                                 RoundVideoFlipTimeline.append(joined,
-                                                    RoundVideoFlipTimeline.read(previous) + markers.map { it + cut })
+                                                    RoundVideoFlipTimeline.read(previous) + markers.map { it.offsetBy(cut) })
                                             }
                                         }
                                         if (latestOpen) {
@@ -489,13 +515,14 @@ private fun RoundVideoContent(
             },
         ) {
             Surface(Modifier.fillMaxSize().graphicsLayer {
-                scaleX = 1f - 0.96f * cameraTurn.value
+                rotationY = 89f * cameraTurn.value
             }, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                 Box(contentAlignment = Alignment.Center) {
                     if (permitted) {
                         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize().clip(CircleShape)
-                            .graphicsLayer { alpha = if (review == null) 1f - cameraTurn.value else 0f })
+                            .graphicsLayer { alpha = if (review == null) 1f - cameraBlur.value else 0f })
                     }
+                    RoundVideoFlipFrame(flipFrame) { cameraBlur.value }
                     if (review != null) RoundVideoPlayback(
                         review, playing, onStop = { playing = false },
                         onProgress = { controls.previewProgress = it },
@@ -590,31 +617,51 @@ internal fun RoundVideoPlayback(
             delay(40)
         }
     }
-    val markers by produceState(emptyList<Int>(), file) {
+    val markers by produceState(emptyList<RoundVideoFlip>(), file) {
         if (!fit) value = withContext(Dispatchers.IO) { RoundVideoFlipTimeline.read(file) }
     }
     val turn = remember(file) { mutableFloatStateOf(0f) }
+    val flipBlur = remember(file) { mutableFloatStateOf(0f) }
+    var textureView by remember(file) { mutableStateOf<TextureView?>(null) }
+    var flipFrame by remember(file) { mutableStateOf<Bitmap?>(null) }
+    var frameAttempted by remember(file) { mutableStateOf(false) }
     val faceColor = MaterialTheme.colorScheme.surfaceContainerHigh
     LaunchedEffect(player, playing, prepared, markers) {
         val current = player ?: return@LaunchedEffect
         if (!prepared || !playing || markers.isEmpty()) {
             turn.floatValue = 0f
+            flipBlur.floatValue = 0f
+            flipFrame = null
+            frameAttempted = false
             return@LaunchedEffect
         }
         while (player === current && prepared) {
             withFrameNanos {
                 val position = runCatching { current.currentPosition }.getOrDefault(0)
-                turn.floatValue = RoundVideoFlipTimeline.turnAt(markers, position)
+                val phase = RoundVideoFlipTimeline.turnAt(markers, position)
+                val opacity = RoundVideoFlipTimeline.blurAt(markers, position)
+                if (opacity == 0f) {
+                    flipFrame = null
+                    frameAttempted = false
+                } else if (!frameAttempted) {
+                    frameAttempted = true
+                    if (phase > 0f && phase < 0.95f) {
+                        flipFrame = runCatching { textureView?.getBitmap(32, 32) }.getOrNull()
+                    }
+                }
+                turn.floatValue = phase
+                flipBlur.floatValue = opacity
             }
         }
     }
     key(file) {
         Box(Modifier.fillMaxSize().then(if (fit) Modifier else Modifier
-            .graphicsLayer { scaleX = 1f - 0.96f * turn.floatValue }
+            .graphicsLayer { rotationY = 89f * turn.floatValue }
             .clip(CircleShape).background(faceColor))) {
         AndroidView(
             factory = { context ->
-                android.view.TextureView(context).apply {
+                TextureView(context).apply {
+                    textureView = this
                     fun updateCrop(mp: android.media.MediaPlayer) {
                         if (width <= 0 || height <= 0 || mp.videoWidth <= 0 || mp.videoHeight <= 0) return
                         val x = width.toFloat() / mp.videoWidth
@@ -670,8 +717,20 @@ internal fun RoundVideoPlayback(
                     }
                 }
             },
-            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - turn.floatValue },
+            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - flipBlur.floatValue },
         )
+        RoundVideoFlipFrame(flipFrame) { flipBlur.floatValue }
         }
     }
+}
+
+@Composable
+private fun RoundVideoFlipFrame(frame: Bitmap?, opacity: () -> Float) {
+    if (frame == null) return
+    Image(
+        bitmap = remember(frame) { frame.asImageBitmap() },
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = opacity() }.blur(8.dp),
+    )
 }

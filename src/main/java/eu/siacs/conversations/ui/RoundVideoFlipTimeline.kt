@@ -5,16 +5,21 @@ import java.io.RandomAccessFile
 import java.util.UUID
 import kotlin.math.abs
 
+internal data class RoundVideoFlip(val closedAtMs: Int, val opensAtMs: Int) {
+    fun offsetBy(ms: Int) = RoundVideoFlip(closedAtMs + ms, opensAtMs + ms)
+}
+
 /** A trailing ISO BMFF UUID box. Standard MP4 readers skip this private box. */
 internal object RoundVideoFlipTimeline {
-    private val id = UUID.fromString("a7e42c2c-f4df-4ae2-90be-402aaf635fb1")
+    private val id = UUID.fromString("a7e42c2c-f4df-4ae2-90be-402aaf635fb2")
+    private val legacyId = UUID.fromString("a7e42c2c-f4df-4ae2-90be-402aaf635fb1")
     private const val boxType = 0x75756964 // uuid
     private const val maxMarkers = 64
-    private const val boxBytes = 28 + maxMarkers * 4
-    private const val halfTurnMs = 140
+    private const val boxBytes = 28 + maxMarkers * 8
+    private const val legacyBoxBytes = 28 + maxMarkers * 4
 
-    fun append(file: File, markers: List<Int>) {
-        val times = markers.filter { it in 1..60_000 }.distinct().sorted().take(maxMarkers)
+    fun append(file: File, markers: List<RoundVideoFlip>) {
+        val times = markers.filter(::valid).distinct().sortedBy { it.closedAtMs }.take(maxMarkers)
         if (times.isEmpty()) return
         RandomAccessFile(file, "rw").use { out ->
             val end = out.length()
@@ -25,7 +30,11 @@ internal object RoundVideoFlipTimeline {
                 out.writeLong(id.mostSignificantBits)
                 out.writeLong(id.leastSignificantBits)
                 out.writeInt(times.size)
-                repeat(maxMarkers) { out.writeInt(times.getOrElse(it) { 0 }) }
+                repeat(maxMarkers) {
+                    val marker = times.getOrNull(it)
+                    out.writeInt(marker?.closedAtMs ?: 0)
+                    out.writeInt(marker?.opensAtMs ?: 0)
+                }
             } catch (e: java.io.IOException) {
                 out.setLength(end)
                 throw e
@@ -33,26 +42,57 @@ internal object RoundVideoFlipTimeline {
         }
     }
 
-    fun read(file: File): List<Int> = try {
-        RandomAccessFile(file, "r").use { input ->
-            if (input.length() < boxBytes) return emptyList()
-            input.seek(input.length() - boxBytes)
-            if (input.readInt() != boxBytes || input.readInt() != boxType ||
-                input.readLong() != id.mostSignificantBits || input.readLong() != id.leastSignificantBits
-            ) return emptyList()
-            val count = input.readInt()
-            if (count !in 1..maxMarkers) return emptyList()
-            List(count) { input.readInt() }.takeIf { values ->
-                values.all { it in 1..60_000 } && values.zipWithNext().all { (a, b) -> a < b }
-            }.orEmpty()
-        }
+    fun read(file: File): List<RoundVideoFlip> = try {
+        RandomAccessFile(file, "r").use {
+            it.readBox(boxBytes, id, legacy = false) ?: it.readBox(legacyBoxBytes, legacyId, legacy = true)
+        }.orEmpty()
     } catch (_: java.io.IOException) {
         emptyList()
     }
 
-    fun turnAt(markers: List<Int>, positionMs: Int): Float {
-        val distance = markers.minOfOrNull { abs(it - positionMs) } ?: return 0f
-        val p = (1f - distance.toFloat() / halfTurnMs).coerceIn(0f, 1f)
-        return p * p * (3f - 2f * p)
+    private fun RandomAccessFile.readBox(size: Int, uuid: UUID, legacy: Boolean): List<RoundVideoFlip>? {
+        if (length() < size) return null
+        seek(length() - size)
+        if (readInt() != size || readInt() != boxType ||
+            readLong() != uuid.mostSignificantBits || readLong() != uuid.leastSignificantBits
+        ) return null
+        val count = readInt()
+        if (count !in 1..maxMarkers) return null
+        return List(count) {
+            val closed = readInt()
+            RoundVideoFlip(closed, if (legacy) closed else readInt())
+        }.takeIf { values ->
+            values.all(::valid) && values.zipWithNext().all { (a, b) -> a.opensAtMs <= b.closedAtMs }
+        }
     }
+
+    private fun valid(flip: RoundVideoFlip): Boolean =
+        flip.closedAtMs in 1..60_000 && flip.opensAtMs in flip.closedAtMs..60_000
+
+    fun turnAt(markers: List<RoundVideoFlip>, positionMs: Int): Float {
+        var turn = 0f
+        for (flip in markers) {
+            val phase = when {
+                positionMs < flip.closedAtMs ->
+                    (1f - (flip.closedAtMs - positionMs) / 150f).coerceAtLeast(0f)
+                positionMs > flip.closedAtMs ->
+                    -(1f - (positionMs - flip.closedAtMs) / 170f).coerceAtLeast(0f)
+                else -> 1f
+            }
+            if (abs(phase) > abs(turn)) turn = phase
+        }
+        // Reopen from the opposite edge, when the footage is already hidden.
+        return turn * abs(turn) * (3f - 2f * abs(turn))
+    }
+
+    fun blurAt(markers: List<RoundVideoFlip>, positionMs: Int): Float {
+        val opacity = markers.maxOfOrNull { flip ->
+            minOf(
+                (positionMs - (flip.closedAtMs - 125)) / 95f,
+                1f - (positionMs - flip.opensAtMs) / 110f,
+            )
+        }?.coerceIn(0f, 1f) ?: return 0f
+        return opacity * opacity * (3f - 2f * opacity)
+    }
+
 }
