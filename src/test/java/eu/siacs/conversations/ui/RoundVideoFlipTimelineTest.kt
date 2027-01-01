@@ -62,4 +62,12 @@ class RoundVideoFlipTimelineTest {
         assertEquals(0.5f, RoundVideoFlipTimeline.blurAt(markers.single(), 1155), 0.001f)
         assertEquals(0f, RoundVideoFlipTimeline.blurAt(markers.single(), 1210), 0f)
     }
+
+    @Test fun blurDoesNotRevealUntilPlaybackRendersTheHandoff() {
+        val flip = RoundVideoFlip(500, 1100)
+        assertEquals(1f, RoundVideoFlipTimeline.blurAt(flip, 1300, 1099), 0f)
+        assertEquals(0.5f, RoundVideoFlipTimeline.blurAt(flip, 1300, 1155), 0.001f)
+        assertEquals(0f, RoundVideoFlipTimeline.blurAt(flip, 1300, 1210), 0f)
+    }
+
 }

@@ -87,10 +87,10 @@ internal object RoundVideoFlipTimeline {
         return turn * abs(turn) * (3f - 2f * abs(turn))
     }
 
-    fun blurAt(flip: RoundVideoFlip, positionMs: Int): Float {
+    fun blurAt(flip: RoundVideoFlip, positionMs: Int, renderedPositionMs: Int = positionMs): Float {
         val opacity = minOf(
             (positionMs - (flip.closedAtMs - 125)) / 95f,
-            1f - (positionMs - flip.opensAtMs) / 110f,
+            1f - (minOf(positionMs, renderedPositionMs) - flip.opensAtMs) / 110f,
         ).coerceIn(0f, 1f)
         return opacity * opacity * (3f - 2f * opacity)
     }

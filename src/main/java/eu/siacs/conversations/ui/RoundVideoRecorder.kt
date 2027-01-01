@@ -289,6 +289,7 @@ private fun RoundVideoContent(
                                             }.getOrNull()
                                             launch { cameraBlur.animateTo(1f, tween(95)) }
                                             cameraTurn.animateTo(0.86f, tween(125))
+                                            cameraBlur.snapTo(1f)
                                             if (disposed) return@launch
                                             val activeClip = recording
                                             if (activeClip != null) flipClosedAt = clipPositionMs().coerceAtLeast(1)
@@ -306,12 +307,19 @@ private fun RoundVideoContent(
                                                 facingFront = !facingFront
                                                 bindCamera()
                                             }
-                                            // Keep the theme-colored face in view until CameraX delivers preview.
+                                            // Keep the opaque cover until CameraX delivers preview.
                                             delay(80)
-                                            kotlinx.coroutines.withTimeoutOrNull(600) {
-                                                while (previewView.previewStreamState.value != PreviewView.StreamState.STREAMING) {
+                                            val ready = kotlinx.coroutines.withTimeoutOrNull(1_500) {
+                                                while (!disposed &&
+                                                    previewView.previewStreamState.value != PreviewView.StreamState.STREAMING
+                                                ) {
                                                     delay(16)
                                                 }
+                                                !disposed
+                                            }
+                                            if (ready == null && !disposed) {
+                                                error = true
+                                                recording?.stop()
                                             }
                                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                             throw cancelled
@@ -323,8 +331,10 @@ private fun RoundVideoContent(
                                                 clipMarkers.add(RoundVideoFlip(closed, clipPositionMs().coerceAtLeast(closed)))
                                             }
                                             flipClosedAt = null
-                                            if (!disposed) cameraBlur.animateTo(0f, tween(110))
-                                            flipFrame = null
+                                            if (!disposed && previewView.previewStreamState.value == PreviewView.StreamState.STREAMING) {
+                                                cameraBlur.animateTo(0f, tween(110))
+                                                flipFrame = null
+                                            }
                                             switchingCamera = false
                                         }
                                     }
@@ -523,7 +533,7 @@ private fun RoundVideoContent(
                 Box(contentAlignment = Alignment.Center) {
                     if (permitted) {
                         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize().clip(CircleShape)
-                            .graphicsLayer { alpha = if (review == null) 1f - cameraBlur.value else 0f })
+                            .graphicsLayer { alpha = if (review == null) 1f else 0f })
                     }
                     RoundVideoFlipFrame(flipFrame) { cameraBlur.value }
                     if (review != null) RoundVideoPlayback(
@@ -661,23 +671,25 @@ internal fun RoundVideoPlayback(
     }
     val turn = remember(file) { mutableFloatStateOf(0f) }
     val flipBlur = remember(file) { mutableFloatStateOf(0f) }
+    val renderedPosition = remember(file) { mutableIntStateOf(-1) }
     var activeFlip by remember(file) { mutableStateOf<RoundVideoFlip?>(null) }
     val faceColor = MaterialTheme.colorScheme.surfaceContainerHigh
     LaunchedEffect(player, playing, prepared, markers) {
         val current = player ?: return@LaunchedEffect
-        if (!prepared || !playing || markers.isEmpty()) {
+        if (!prepared || markers.isEmpty()) {
             turn.floatValue = 0f
             flipBlur.floatValue = 0f
             activeFlip = null
             return@LaunchedEffect
         }
+        if (!playing) return@LaunchedEffect
         while (player === current && prepared) {
             withFrameNanos {
                 val position = runCatching { current.currentPosition }.getOrDefault(0)
                 var blur = 0f
                 var cover: RoundVideoFlip? = null
                 for (marker in markers) {
-                    val opacity = RoundVideoFlipTimeline.blurAt(marker, position)
+                    val opacity = RoundVideoFlipTimeline.blurAt(marker, position, renderedPosition.intValue)
                     if (opacity > blur) {
                         blur = opacity
                         cover = marker
@@ -709,6 +721,7 @@ internal fun RoundVideoPlayback(
                     surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(texture: android.graphics.SurfaceTexture, w: Int, h: Int) {
                             val mp = android.media.MediaPlayer()
+                            renderedPosition.intValue = -1
                             prepared = false
                             try {
                                 mp.setDataSource(file.absolutePath)
@@ -747,11 +760,15 @@ internal fun RoundVideoPlayback(
                             release()
                             return true
                         }
-                        override fun onSurfaceTextureUpdated(texture: android.graphics.SurfaceTexture) = Unit
+                        override fun onSurfaceTextureUpdated(texture: android.graphics.SurfaceTexture) {
+                            if (!fit && prepared) {
+                                renderedPosition.intValue = player?.currentPosition ?: -1
+                            }
+                        }
                     }
                 }
             },
-            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - flipBlur.floatValue },
+            modifier = Modifier.fillMaxSize(),
         )
         RoundVideoFlipFrame(activeFlip?.let(covers::get)) { flipBlur.floatValue }
         }
@@ -760,11 +777,19 @@ internal fun RoundVideoPlayback(
 
 @Composable
 private fun RoundVideoFlipFrame(frame: Bitmap?, opacity: () -> Float) {
-    if (frame == null) return
-    Image(
-        bitmap = remember(frame) { frame.asImageBitmap() },
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = opacity() }.blur(8.dp),
-    )
+    val coverColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    Box(
+        Modifier.fillMaxSize()
+            .graphicsLayer { alpha = opacity() }
+            .background(coverColor),
+    ) {
+        if (frame != null) {
+            Image(
+                bitmap = remember(frame) { frame.asImageBitmap() },
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().blur(8.dp),
+            )
+        }
+    }
 }
